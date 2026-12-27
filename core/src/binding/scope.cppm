@@ -1,4 +1,5 @@
 export module vui:binding.scope;
+import :types;
 import :runtime.wakeup;
 using namespace rstd::prelude;
 using rstd::rc::Rc;

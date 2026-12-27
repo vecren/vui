@@ -14,6 +14,12 @@ using rstd::async::RuntimeTurn;
 
 namespace vui {
 namespace {
+struct LocalDrive {
+    bool &flag;
+    explicit LocalDrive(bool &flag) : flag(flag) { flag = true; }
+    ~LocalDrive() { flag = false; }
+};
+
 struct UiExecutor {
     UiSender<ExecutorJob> sender;
 
@@ -69,20 +75,48 @@ auto UiSession::task_runtime(bool local) -> Result<Runtime *, UiError> {
     return Ok(&*slot);
 }
 
-auto UiSession::poll_local() -> Result<RuntimeTurn, SessionError> {
+auto UiSession::check_local_drive() -> Result<empty, SessionError> {
     if (!deliveries_->local())
         return Err(SessionError { SessionStage::Async, Some(UiError::Routing) });
     if (close_state_ != CloseState::Open)
         return Err(SessionError { SessionStage::Closed });
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError { SessionStage::Reentrant });
+    return Ok(empty {});
+}
+
+auto UiSession::local_waker() -> Option<FrameWaker> {
+    if (!deliveries_->local() || close_state_ != CloseState::Open || !tasks_ || !(*tasks_)->local)
+        return None();
+    auto &tasks = **tasks_;
+    if (!tasks.interrupt)
+        tasks.interrupt = Some(FrameWaker::make([handle = tasks.local->handle()] {
+            return handle.unpark() ? FrameWakeResult::Queued : FrameWakeResult::Closed;
+        }));
+    return Some(FrameWaker(*tasks.interrupt));
+}
+
+auto UiSession::park_local(rstd::time::Duration limit) -> Result<empty, SessionError> {
+    auto checked = check_local_drive();
+    if (!checked)
+        return checked;
+    if (!tasks_ || !(*tasks_)->local || (*tasks_)->turn.immediate)
+        return Ok(empty {});
+    LocalDrive drive(advancing_);
+    auto parked = (*tasks_)->local->park_for(limit);
+    if (!parked)
+        return Err(SessionError { .stage = SessionStage::Async, .async_error = Some(parked.unwrap_err().kind()) });
+    (*tasks_)->turn.immediate = true;
+    return Ok(empty {});
+}
+
+auto UiSession::poll_local() -> Result<RuntimeTurn, SessionError> {
+    auto checked = check_local_drive();
+    if (!checked)
+        return Err(checked.unwrap_err());
     if (!tasks_ || !(*tasks_)->local)
         return Ok(RuntimeTurn {});
-    advancing_ = true;
-    struct Guard {
-        bool &flag;
-        ~Guard() { flag = false; }
-    } guard { advancing_ };
+    LocalDrive drive(advancing_);
     auto &tasks = **tasks_;
     auto result = tasks.local->turn();
     if (!result)

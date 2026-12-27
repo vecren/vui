@@ -34,7 +34,7 @@ class MacosWindow {
     auto open(const char *title, Index width, Index height, WindowDecoration decoration) -> bool;
     void deactivate();
     auto alive() const -> bool;
-    auto pump(Index milliseconds) -> bool;
+    auto pump(Index milliseconds, int runtime_fd = -1) -> bool;
     auto synchronize() -> bool;
     auto snapshot() -> MacosSnapshot;
     auto view() const -> MacosSnapshot;

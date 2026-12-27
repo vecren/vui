@@ -482,7 +482,7 @@ auto MacosWindow::alive() const -> bool {
     auto state = impl_->cache.lock().unwrap();
     return state->ready;
 }
-auto MacosWindow::pump(Index milliseconds) -> bool { return ffi::macos_pump(impl_->native, milliseconds); }
+auto MacosWindow::pump(Index milliseconds, int runtime_fd) -> bool { return ffi::macos_pump(impl_->native, milliseconds, runtime_fd); }
 auto MacosWindow::synchronize() -> bool { return ffi::macos_synchronize(impl_->native); }
 auto MacosWindow::snapshot() -> MacosSnapshot { return impl_.get()->snapshot(true); }
 auto MacosWindow::view() const -> MacosSnapshot { return impl_.get()->snapshot(false); }

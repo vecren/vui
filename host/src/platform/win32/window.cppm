@@ -3,6 +3,7 @@ import :platform.input;
 import :desktop;
 import :platform.win32.desktop;
 import :platform.win32.ffi;
+import :platform.win32.signal;
 import :platform.win32.text;
 import :display;
 import :window;
@@ -62,7 +63,8 @@ class Win32Window {
     Win32Text text_ { this, text_event };
     rstd::sync::Mutex<Command *> pending_command_ { nullptr };
     Vec<wchar_t> title_;
-    ffi::HANDLE ready_ {}, changed_ {}, thread_ {};
+    ffi::HANDLE ready_ {}, thread_ {};
+    Win32Signal changed_;
     ffi::HWND window_ {};
     ffi::HINSTANCE instance_ {};
     ffi::DWORD thread_id_ {};
@@ -79,7 +81,7 @@ class Win32Window {
 
     void changed(State &state) {
         state.redraw = true;
-        ffi::SetEvent(changed_);
+        changed_.notify();
     }
     void emit(State &state, InputEvent event, bool native_time = false);
     void mouse_move(ffi::POINT cursor, bool entered);
@@ -122,7 +124,7 @@ class Win32Window {
     auto handle() const -> ffi::HWND { return window_; }
     auto instance() const -> ffi::HINSTANCE { return instance_; }
     auto desktop() const -> const Win32Desktop & { return desktop_; }
-    auto changed_handle() const -> ffi::HANDLE { return changed_; }
+    auto changed_signal() const -> const Win32Signal & { return changed_; }
     auto thread_handle() const -> ffi::HANDLE { return thread_; }
     auto alive() const -> bool { return thread_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }
     auto snapshot() const -> Win32Snapshot;

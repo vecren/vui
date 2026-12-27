@@ -197,7 +197,7 @@ class SessionRunner {
         }
         if (deadline)
             wait = rstd::min(wait, Index(*deadline <= timing.now_ns ? 0 : (rstd::min(*deadline - timing.now_ns, Serial(1'000'000'000)) + 999'999) / 1'000'000));
-        if (!closing_ && tasks.active && !(waiting_on_runtime && tasks.wait_fd))
+        if (!closing_ && tasks.active && !waiting_on_runtime)
             wait = rstd::min(wait, Index(8));
         return wait;
     }
@@ -370,8 +370,10 @@ class SessionRunner {
         decltype(auto) platform = rstd::as<HostDriver>(driver);
         for (;;) {
             auto events = [&] {
-                if constexpr (requires { driver.wait_with_runtime(Index {}, session_.local_wait()); })
-                    return driver.wait_with_runtime(next_wait(platform.timing(), true), session_.local_wait());
+                if constexpr (requires { driver.wait_with_runtime(Index {}, session_); })
+                    return driver.wait_with_runtime(next_wait(platform.timing(), true), session_);
+                else if constexpr (requires { driver.wait_with_runtime(Index {}, session_.local_wait()); })
+                    return driver.wait_with_runtime(next_wait(platform.timing(), bool(session_.local_wait().wait_fd)), session_.local_wait());
                 else
                     return platform.wait(next_wait(platform.timing()));
             }();

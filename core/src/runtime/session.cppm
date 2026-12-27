@@ -128,6 +128,7 @@ class UiSession {
 #if !__is_target_os(unknown)
     Option<Box<detail::UiTasks>> tasks_;
     auto task_runtime(bool local) -> Result<rstd::async::Runtime *, UiError>;
+    auto check_local_drive() -> Result<empty, SessionError>;
 #endif
     MutationReporting mutation_reporting_ { MutationReporting::All };
     Vec<MutationResult> mutations_;
@@ -247,6 +248,8 @@ class UiSession {
         return tasks_ ? (*tasks_)->turn : rstd::async::RuntimeTurn {};
     }
     auto poll_local() [[clang::lifetimebound]] -> Result<rstd::async::RuntimeTurn, SessionError>;
+    auto local_waker() -> Option<FrameWaker>;
+    auto park_local(rstd::time::Duration limit) -> Result<empty, SessionError>;
     template <rstd::async::AwaitableInput A>
     auto spawn_local(A task) -> Result<rstd::async::JoinHandle<rstd::async::await_output_t<A>>, UiError> {
         auto runtime = task_runtime(true);

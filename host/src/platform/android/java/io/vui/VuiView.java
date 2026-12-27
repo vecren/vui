@@ -43,6 +43,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         pump(posted.getAndSet(0) == RENDERER_WAKE);
     };
     private final Runnable timedAdvance = () -> pump(true);
+    private final RuntimeWatch runtimeWatch = new RuntimeWatch(this::scheduleRendererPump);
     private final Runnable hideTextInput = this::hideTextInputIfIdle;
     private final VuiAccessibility accessibility;
     private long handle;
@@ -140,13 +141,14 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
                       boolean technicalWake) {
         if (handle == 0) return;
         handler.removeCallbacks(timedAdvance);
-        int schedule = nativePump(handle, now, sample, expected, deadline, vsyncId, sequence, technicalWake);
+        long schedule = nativePump(handle, now, sample, expected, deadline, vsyncId, sequence, technicalWake);
+        runtimeWatch.watch(schedule < 0 ? -1 : (int)(schedule >>> 32) - 1);
         if (getContext() instanceof VuiActivity) ((VuiActivity)getContext()).setBackEnabled(nativeCanBack(handle));
         if (schedule < 0 || !surfaceAvailable) accessibility.reset();
         else if (accessibility.enabled()) accessibility.publish(nativeSemantics(handle));
         if (schedule < 0) return;
         if ((schedule & REQUEST_FRAME) != 0) requestFrame();
-        int wait = schedule & (REQUEST_FRAME - 1);
+        int wait = (int)schedule & (REQUEST_FRAME - 1);
         if (wait < 1000) handler.postDelayed(timedAdvance, Math.max(1, wait));
     }
 
@@ -220,6 +222,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     void cancelBackGesture() { if (handle != 0) nativeBackGesture(handle, 2, 0); }
 
     public void close() {
+        runtimeWatch.close();
         keyboardAnimations.clear();
         accessibility.detach();
         handler.removeCallbacksAndMessages(null);
@@ -696,7 +699,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native void nativeDiagnostics(long handle, boolean enabled);
     private static native boolean nativeSurface(long handle, Surface surface);
     private static native void nativeResize(long handle, int width, int height);
-    private static native int nativePump(long handle, long now, long sample, long expected, long deadline, long vsyncId,
+    private static native long nativePump(long handle, long now, long sample, long expected, long deadline, long vsyncId,
                                          long sequence, boolean technicalWake);
     private static native VuiAccessibility.Node[] nativeSemantics(long handle);
     private static native boolean nativePerformSemantics(long handle, long session, int slot, long generation,

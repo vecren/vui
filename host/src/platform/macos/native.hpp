@@ -103,7 +103,7 @@ MacosWindow *macos_open(const char *title, uint32_t width, uint32_t height, Maco
 // The owner stays alive until its native objects have been released on the main thread.
 void macos_destroy(MacosWindow *window, void *owner, void (*destroy_owner)(void *));
 void macos_deactivate(MacosWindow *window);
-bool macos_pump(MacosWindow *window, uint32_t milliseconds);
+bool macos_pump(MacosWindow *window, uint32_t milliseconds, int runtime_fd = -1);
 bool macos_synchronize(MacosWindow *window);
 const void *macos_metal_layer(const MacosWindow *window);
 bool macos_resize(MacosWindow *window, uint32_t width, uint32_t height);

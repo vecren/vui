@@ -3,6 +3,7 @@ import :desktop;
 import :platform.win32.desktop;
 import :platform.win32.desktop_ffi;
 import :platform.win32.ffi;
+import :platform.win32.signal;
 import rstd;
 import vui;
 
@@ -246,7 +247,7 @@ auto Win32Desktop::cancel(Serial id) const -> bool {
         auto request = queue->pending.remove(i);
         queue->events.push(request.chooser ? DesktopEvent::Files(id, Err(DesktopPortalError::Cancelled))
                                            : DesktopEvent::Uri(id, Err(DesktopPortalError::Cancelled)));
-        ffi::SetEvent(changed_);
+        changed_->notify();
         return true;
     }
     return false;
@@ -286,7 +287,7 @@ void Win32Desktop::refresh_appearance(bool changed) {
             return;
         }
     queue->events.push(DesktopEvent::Appearance(Ok(value)));
-    ffi::SetEvent(changed_);
+    changed_->notify();
 }
 
 void Win32Desktop::dispatch() {
@@ -319,7 +320,7 @@ void Win32Desktop::dispatch() {
         queue->running = 0;
         queue->picking = queue->cancelled = false;
         queue->events.push(rstd::move(event));
-        ffi::SetEvent(changed_);
+        changed_->notify();
     }
 }
 

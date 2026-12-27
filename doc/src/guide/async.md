@@ -107,21 +107,43 @@ process to exercise the fallback.
 
 ## Drive a custom native host
 
-`vui::host::Application` already drives local tasks. A custom host using a
-bare `UiSession` calls `session.poll_local()` once before `session.advance()`
-on each iteration, outside any session callback. Read `session.local_wait()`
-again before sleeping, since an update may have started another task.
+Vui's desktop and Android hosts wake for input, frame deadlines, timers and
+I/O. A sleeping coroutine adds no periodic wake of its own. Linux watches
+the runtime's epoll descriptor alongside the window connection. Android
+registers it with the main `MessageQueue`. macOS watches the runtime's
+kqueue from the AppKit run loop. On Windows, the UI thread waits on the
+runtime's I/O completion port and the window thread can interrupt that wait.
+
+A custom host using a bare `UiSession` calls `session.poll_local()` once
+before `session.advance()` on each iteration, outside any session callback.
+Read `session.local_wait()` again before sleeping, since an update may have
+started another task.
 
 - If `immediate` is set, run the next iteration without sleeping.
-- On Linux, watch `wait_fd` for readability alongside window events. The
-  descriptor is borrowed. Only rstd drains and closes it.
-- Without a combined wait, cap the sleep duration while `active` is set.
-  Vui's native runner uses 8 ms for this case.
+- When `wait_fd` is present, watch it for readability alongside window
+  events. Only rstd drains and closes this borrowed descriptor. Remove
+  the watch before closing the session.
+- A host that can signal the UI thread from another thread can use
+  `session.local_waker()` and `session.park_local(limit)`. Install the
+  waker, recheck pending window events, then park for at most the time
+  left until the host deadline. Call `request()` on the waker after
+  publishing an event. A request just before parking also wakes the wait.
+  Remove the waker on return and call `poll_local()` in the next iteration.
+  With no local runtime, the waker is absent and the host uses its own wait.
+
+For a custom `SessionRunner` driver, implement
+`wait_with_runtime(Index milliseconds, UiSession &session)` to return
+`HostEvents` after waiting for either source. The timeout includes frame
+deadlines. The runner calls `poll_local()` after the wait. Drivers that
+only implement `wait(Index)` keep an 8 ms upper bound while a local task
+is active.
 
 The local runtime uses `Runtime::turn()` to run a bounded batch of ready
-tasks and poll I/O without blocking. Each call checks the owner thread and
-rejects reentry. Avoid `block_on` inside the window loop. A coroutine that
-runs for a long time without suspending can still stall input and rendering.
+tasks and poll I/O without blocking. `Runtime::park_for()` can collect
+completions but leaves ready tasks for the next turn. Both calls check the
+owner thread and reject reentry. Avoid `block_on` inside the window loop.
+A coroutine that runs for a long time without suspending can still stall
+input and rendering.
 The browser host continues to use the browser event loop.
 
 `vui::testing::UiTest::pump()` also runs one local turn.

@@ -1,6 +1,7 @@
 module vui.host:platform.win32.desktop;
 import :desktop;
 import :platform.win32.ffi;
+import :platform.win32.signal;
 import :platform.win32.desktop_ffi;
 import rstd;
 import vui;
@@ -24,7 +25,7 @@ class Win32Desktop {
     };
 
     ffi::HWND window_ {};
-    ffi::HANDLE changed_ {};
+    const Win32Signal *changed_ {};
     bool shell_ready_ {};
     rstd::sync::Mutex<Queue> queue_;
     ffi::ShellDialog dialog_;
@@ -37,9 +38,9 @@ class Win32Desktop {
     void dispatch();
 
   public:
-    void attach(ffi::HWND window, ffi::HANDLE changed, bool shell_ready) {
+    void attach(ffi::HWND window, const Win32Signal &changed, bool shell_ready) {
         window_ = window;
-        changed_ = changed;
+        changed_ = &changed;
         shell_ready_ = shell_ready;
     }
     void close();

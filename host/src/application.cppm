@@ -30,7 +30,8 @@ struct WindowDriver {
     Window &window;
     auto timing() -> FrameTiming { return window.timing(); }
     auto wait(Index milliseconds) -> HostEvents;
-#if defined(__linux__) && !defined(__ANDROID__)
+    auto wait_with_runtime(Index milliseconds, UiSession &session) -> HostEvents;
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
     auto wait_with_runtime(Index milliseconds, const rstd::async::RuntimeTurn &turn) -> HostEvents;
 #endif
 };

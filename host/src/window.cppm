@@ -108,6 +108,10 @@ class Window final : public gpu::SurfaceHost {
     Box<Impl> impl_;
     Serial embed_parent_ {};
     friend class Application;
+#if defined(_WIN32)
+    friend struct WindowDriver;
+    auto wait(Index milliseconds, UiSession *session) -> Result<WindowEvents, gpu::Error>;
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
     void set_gpu_icon(WindowIcon, const gpu::Renderer &);
 #endif
@@ -146,7 +150,7 @@ class Window final : public gpu::SurfaceHost {
     auto actual_transparency() const -> Option<WindowTransparency>;
     auto synchronize() -> Result<empty, gpu::Error>;
     auto wait(Index milliseconds) -> Result<WindowEvents, gpu::Error>;
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
     auto wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) -> Result<WindowEvents, gpu::Error>;
 #endif
     auto poll() -> Result<WindowEvents, gpu::Error> { return wait(0); }

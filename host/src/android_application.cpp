@@ -166,6 +166,12 @@ struct AndroidBridge {
         auto &app = get(handle);
         auto &data = *app.data_;
         auto &host = **data.host;
+        if (data.closed) {
+            // The render thread has already released its surface before Activity.finish().
+            if (host.attached())
+                host.detach();
+            return !surface;
+        }
         if (host.attached()) {
             if (data.frames.is_some()) {
                 auto detached = (*data.frames)->detach_surface();
@@ -212,7 +218,7 @@ struct AndroidBridge {
         (*data.runner)->request_redraw();
         return true;
     }
-    static auto pump(jlong handle, FrameTiming timing, Serial frame_sequence, bool technical_wake) -> int {
+    static auto pump(jlong handle, FrameTiming timing, Serial frame_sequence, bool technical_wake) -> jlong {
         auto &app = get(handle);
         auto &data = *app.data_;
         auto &host = **data.host;
@@ -267,7 +273,10 @@ struct AndroidBridge {
         const auto now = now_ns();
         const bool frame = (*data.frames)->can_request_platform_frame() && (*data.frames)->needs_frame_opportunity({ now }, data.session.frame_requested() || data.session.continuous_advance());
         constexpr int request_frame = 1 << 10;
-        return int((*data.runner)->next_wait({ now })) | (frame ? request_frame : 0);
+        const auto runtime = data.session.local_wait();
+        // A zero upper word means the Java looper has no descriptor to watch.
+        const auto descriptor = runtime.wait_fd ? jlong(runtime.wait_fd->as_raw_fd()) + 1 : 0;
+        return (descriptor << 32) | (frame ? request_frame : 0) | (*data.runner)->next_wait({ now }, bool(runtime.wait_fd));
     }
     static auto semantics(JNIEnv *env, jlong handle) -> jobjectArray {
         auto &data = *get(handle).data_;
@@ -308,9 +317,9 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeResize(JNIEnv *, jclass, jlong 
     if (width > 0 && height > 0)
         AndroidBridge::host(handle).resize(width, height);
 }
-JNIEXPORT jint JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong handle, jlong time, jlong sample,
-                                                      jlong expected, jlong deadline, jlong vsync_id, jlong sequence,
-                                                      jboolean technical_wake) {
+JNIEXPORT jlong JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong handle, jlong time, jlong sample,
+                                                       jlong expected, jlong deadline, jlong vsync_id, jlong sequence,
+                                                       jboolean technical_wake) {
     using vui::Serial;
     using namespace rstd::prelude;
     auto present = expected > 0 ? Some(Serial(expected)) : None<Serial>();

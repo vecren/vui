@@ -1,4 +1,5 @@
 export module vui:runtime.delivery;
+import :types;
 import :runtime.wakeup;
 import rstd;
 using namespace rstd::prelude;

@@ -833,6 +833,7 @@ auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
         self.desktop_.close();
         ffi::DestroyWindow(self.window_);
     }
+    self.changed_.notify();
     return 0;
 }
 
@@ -845,8 +846,6 @@ Win32Window::~Win32Window() {
     }
     if (ready_)
         ffi::CloseHandle(ready_);
-    if (changed_)
-        ffi::CloseHandle(changed_);
 }
 
 auto Win32Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, WindowDecoration decoration,
@@ -865,8 +864,8 @@ auto Win32Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t h
     client_corner_radius_ = client_corner_radius;
     request_alpha_ = request_alpha;
     ready_ = ffi::CreateEventW(nullptr, true, false, nullptr);
-    changed_ = ffi::CreateEventW(nullptr, true, false, nullptr);
-    if (!ready_ || !changed_)
+    changed_.event = ffi::CreateEventW(nullptr, true, false, nullptr);
+    if (!ready_ || !changed_.event)
         return false;
     thread_ = ffi::CreateThread(nullptr, 0, thread_main, this, 0, &thread_id_);
     if (!thread_ || ffi::WaitForSingleObject(ready_, ffi::INFINITE) != ffi::WAIT_OBJECT_0)
@@ -880,7 +879,7 @@ auto Win32Window::snapshot() const -> Win32Snapshot {
     Win32Snapshot result { state->input.take(), state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized, corners(*state) };
     state->dropped = 0;
     state->redraw = false;
-    ffi::ResetEvent(changed_);
+    ffi::ResetEvent(changed_.event);
     result.desktop = desktop_.take_events();
     return result;
 }

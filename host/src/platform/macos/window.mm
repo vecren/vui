@@ -584,11 +584,48 @@ void macos_deactivate(MacosWindow *window) {
         }
     }
 }
-auto macos_pump(MacosWindow *window, uint32_t milliseconds) -> bool {
+namespace {
+class RuntimeWatch {
+    CFFileDescriptorRef descriptor_ {};
+    CFRunLoopSourceRef source_ {};
+
+    static void ready(CFFileDescriptorRef, CFOptionFlags, void *) {
+        // Leave the kqueue and its completions to the runtime.
+        macos_post_empty_event();
+    }
+
+  public:
+    auto arm(int fd) -> bool {
+        descriptor_ = CFFileDescriptorCreate(nullptr, fd, false, ready, nullptr);
+        if (!descriptor_)
+            return false;
+        source_ = CFFileDescriptorCreateRunLoopSource(nullptr, descriptor_, 0);
+        if (!source_)
+            return false;
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source_, kCFRunLoopDefaultMode);
+        CFFileDescriptorEnableCallBacks(descriptor_, kCFFileDescriptorReadCallBack);
+        return true;
+    }
+    ~RuntimeWatch() {
+        if (source_) {
+            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source_, kCFRunLoopDefaultMode);
+            CFRelease(source_);
+        }
+        if (descriptor_) {
+            CFFileDescriptorInvalidate(descriptor_);
+            CFRelease(descriptor_);
+        }
+    }
+};
+}
+auto macos_pump(MacosWindow *window, uint32_t milliseconds, int runtime_fd) -> bool {
     if (!macos_on_main_thread() || !window)
         return false;
     macos_drain_retired();
     @autoreleasepool {
+        RuntimeWatch watch;
+        if (milliseconds && runtime_fd >= 0 && !watch.arm(runtime_fd))
+            return false;
         NSDate *until =
             milliseconds ? [NSDate dateWithTimeIntervalSinceNow:double(milliseconds) / 1000] : [NSDate distantPast];
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny

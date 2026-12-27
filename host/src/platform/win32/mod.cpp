@@ -5,21 +5,18 @@ import :desktop;
 import :platform.win32.desktop;
 import :platform.win32;
 import :platform.win32.ffi;
+import :platform.win32.signal;
 using namespace rstd::prelude;
 
 namespace vui::host {
 namespace {
 struct WakeState {
-    ffi::HANDLE event {};
+    detail::Win32Signal signal;
     struct State : WakeStats {
         detail::WindowWake reason {};
     };
     rstd::sync::Mutex<State> stats;
-    explicit WakeState(ffi::HANDLE value) : event(value) {}
-    ~WakeState() {
-        if (event)
-            ffi::CloseHandle(event);
-    }
+    explicit WakeState(ffi::HANDLE value) : signal(value) {}
     auto request(detail::WindowWake reason = detail::WindowWake::Redraw) const -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         if (guard->closed)
@@ -30,7 +27,7 @@ struct WakeState {
             ++guard->coalesced;
             return FrameWakeResult::Coalesced;
         }
-        if (!ffi::SetEvent(event)) {
+        if (!signal.notify()) {
             ++guard->failed;
             return FrameWakeResult::Failed;
         }
@@ -42,7 +39,7 @@ struct WakeState {
         auto guard = stats.lock().unwrap();
         if (!guard->pending)
             return false;
-        if (!ffi::ResetEvent(event))
+        if (!ffi::ResetEvent(signal.event))
             return false;
         guard->pending = false;
         const auto pending = rstd::exchange(guard->reason, detail::WindowWake::None);
@@ -286,6 +283,9 @@ auto Window::displays() const -> DisplaySnapshot {
     return { configured() ? DisplayStatus::Unsupported : DisplayStatus::Unavailable };
 }
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
+    return wait(milliseconds, nullptr);
+}
+auto Window::wait(Index milliseconds, UiSession *session) -> Result<WindowEvents, gpu::Error> {
     if (impl_->native.is_none() || impl_->wake.is_none())
         return Err(gpu::Error { gpu::Stage::State });
     auto &native = **impl_->native;
@@ -296,10 +296,12 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     bool woke = wake.take(reason);
     auto before = native.view();
     if (!woke && !before.redraw && before.revision == impl_->observed_revision) {
-        ffi::HANDLE events[] { native.changed_handle(), wake.event, native.thread_handle() };
         auto timeout = milliseconds > 0xfffffffeu ? 0xfffffffeu : milliseconds;
-        auto waited = ffi::WaitForMultipleObjects(3, events, false, timeout);
-        if (waited == ffi::WAIT_FAILED || waited == ffi::WAIT_OBJECT_0 + 2)
+        auto interrupt = session && timeout ? session->local_waker() : None<FrameWaker>();
+        auto park = [&] {
+            return session->park_local(rstd::time::Duration::from_millis(u64(timeout))).is_ok();
+        };
+        if (!detail::Win32Signal::wait(native.changed_signal(), wake.signal, native.thread_handle(), timeout, interrupt, park))
             return Err(gpu::Error { gpu::Stage::Surface });
     }
     (void)wake.take(reason);

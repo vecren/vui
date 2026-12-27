@@ -278,6 +278,9 @@ auto Window::displays() const -> DisplaySnapshot {
     return configured() ? (*impl_->native)->displays() : DisplaySnapshot {};
 }
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
+    return wait(milliseconds, None());
+}
+auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) -> Result<WindowEvents, gpu::Error> {
     if (!detail::MacosWindow::on_main_thread() || !configured() || impl_->wake.is_none())
         return Err(gpu::Error { gpu::Stage::State });
     auto &native = **impl_->native;
@@ -289,7 +292,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     auto timeout = woke || before.redraw || before.desktop_ready || before.revision != impl_->observed_revision
                        ? Index(0)
                        : milliseconds;
-    if (!native.pump(timeout))
+    if (!native.pump(timeout, runtime ? runtime->as_raw_fd() : -1))
         return Err(gpu::Error { gpu::Stage::Surface });
     (void)wake.take(reason);
     auto state = native.snapshot();

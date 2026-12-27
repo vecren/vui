@@ -76,7 +76,15 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
     return host_events(window, window.wait(milliseconds));
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
+auto WindowDriver::wait_with_runtime(Index milliseconds, UiSession &session) -> HostEvents {
+#if defined(_WIN32)
+    return host_events(window, window.wait(milliseconds, &session));
+#else
+    return wait_with_runtime(milliseconds, session.local_wait());
+#endif
+}
+
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 auto WindowDriver::wait_with_runtime(Index milliseconds, const rstd::async::RuntimeTurn &turn) -> HostEvents {
     return host_events(window, window.wait(milliseconds, turn.wait_fd));
 }
