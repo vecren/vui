@@ -21,7 +21,11 @@ class WindowCaption {
     WindowDecoration requested_;
     WindowCaptionState current_;
     state::Cell<WindowCaptionState> state_;
-    compose::NodeRef bar_, actions_, maximize_, center_;
+    struct Regions {
+        compose::NodeRef bar, actions, maximize, center;
+    };
+    Regions regions_;
+    auto controls(const WindowCaptionState &state, const Regions &regions) const -> compose::WindowCaptionControls;
     Serial generation_ {}, layout_revision_ {};
     bool regions_visible_ {};
 
@@ -30,6 +34,7 @@ class WindowCaption {
     auto value() const -> state::Value<WindowCaptionState> { return state_.value(); }
     auto update(Size surface, Scalar caption_height) -> Size;
     auto controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls;
+    auto controls(compose::CompositionContext &scope, compose::Key key, const WindowCaptionState &state) -> compose::WindowCaptionControls;
     auto publish(Serial generation, bool covered = false) -> Result<empty, WindowActionError>;
 };
 } // namespace vui::host

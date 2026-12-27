@@ -34,12 +34,8 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
     const auto visible = decoration == WindowDecoration::Client && window.mode() != Some(WindowMode::Fullscreen);
     const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>(), visible ? window.capabilities() : WindowCapabilities {} };
     if (current_ != next) {
-        if (next.visible && !current_.visible) {
-            bar_ = {};
-            actions_ = {};
-            maximize_ = {};
-            center_ = {};
-        }
+        if (next.visible && !current_.visible)
+            regions_ = {};
         if (next.show_minimize() != current_.show_minimize() || next.show_maximize() != current_.show_maximize() ||
             next.maximize_enabled() != current_.maximize_enabled())
             generation_ = {};
@@ -52,9 +48,32 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
 }
 
 auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls {
+    return controls(state, regions_);
+}
+
+auto WindowCaption::controls(compose::CompositionContext &scope, compose::Key key, const WindowCaptionState &state)
+    -> compose::WindowCaptionControls {
+    auto memory = compose::require(scope.remember<Regions>(
+        rstd::move(key),
+        compose::EffectKeys { state.visible, state.show_maximize() },
+        []() -> compose::ComposeResult<Regions> {
+            return Ok(Regions {});
+        }));
+    const auto &regions = *compose::require(memory.get());
+    scope.on_commit([this, regions](compose::CommittedContext &) -> compose::ComposeResult<empty> {
+        if (regions_.bar != regions.bar) {
+            regions_ = regions;
+            generation_ = {};
+        }
+        return Ok(empty {});
+    });
+    return controls(state, regions);
+}
+
+auto WindowCaption::controls(const WindowCaptionState &state, const Regions &regions) const -> compose::WindowCaptionControls {
     using Action = compose::WindowCaptionAction;
     auto *app = &app_;
-    compose::WindowCaptionControls controls { bar_, actions_, {}, center_ };
+    compose::WindowCaptionControls controls { regions.bar, regions.actions, {}, regions.center };
     if (!state.visible)
         return controls;
     Vec<compose::WindowCaptionButton> buttons;
@@ -69,7 +88,7 @@ auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::
                            if (auto maximized = app->window().maximized())
                                (void)app->window().set_maximized(!*maximized);
                        } },
-                       Some(compose::NodeRef(maximize_)),
+                       Some(compose::NodeRef(regions.maximize)),
                        state.maximize_enabled() });
     buttons.push({ Action::Close, compose::Action<void()> { [app] {
                        app->request_close();
@@ -84,20 +103,20 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
     auto snapshot = input.snapshot();
     if (!generation || !snapshot || !window.configured())
         return Ok(empty {});
-    auto bar_id = bar_.id();
+    auto bar_id = regions_.bar.id();
     const bool enabled = current_.visible && !covered && bar_id && input.pointer_scope_allows(*bar_id);
     if (generation_ == generation && layout_revision_ == snapshot->layout_revision() && regions_visible_ == enabled)
         return Ok(empty {});
 
     Vec<WindowChromeRegion> regions;
     if (enabled) {
-        auto bar = caption_bounds(*snapshot, bar_);
-        auto buttons = caption_bounds(*snapshot, actions_);
-        auto maximize = current_.maximize_enabled() ? caption_bounds(*snapshot, maximize_) : None<Rect>();
+        auto bar = caption_bounds(*snapshot, regions_.bar);
+        auto buttons = caption_bounds(*snapshot, regions_.actions);
+        auto maximize = current_.maximize_enabled() ? caption_bounds(*snapshot, regions_.maximize) : None<Rect>();
         if (!bar || !buttons || (current_.maximize_enabled() && !maximize))
             return Ok(empty {});
         regions.push({ *bar, WindowChromeRole::Drag });
-        if (auto center = caption_bounds(*snapshot, center_); center && center->width > 0)
+        if (auto center = caption_bounds(*snapshot, regions_.center); center && center->width > 0)
             regions.push({ *center, WindowChromeRole::Client });
         regions.push({ *buttons, WindowChromeRole::Client });
         if (maximize)
