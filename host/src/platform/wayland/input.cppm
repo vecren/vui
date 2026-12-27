@@ -259,7 +259,7 @@ class WaylandInput {
     }
     void update_content_geometry();
     auto failed() const -> bool { return failed_ || text_.failed() || clipboard_.failed(); }
-    auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
+    auto request_clipboard(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial token, ref<str> text) -> Result<empty, ClipboardError>;
     auto clipboard() -> WaylandClipboard & { return clipboard_; }
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;

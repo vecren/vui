@@ -38,6 +38,7 @@ struct TextFieldOptions {
     bool wheel_scroll {};
     // Multiline fields may submit on Enter while Shift+Enter still inserts a newline.
     bool submit_on_enter {};
+    bool accept_images {};
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action) &&
                (obfuscation == TextObfuscationMode::Hidden || obfuscation == TextObfuscationMode::Visible);
@@ -121,6 +122,7 @@ class TextFieldState {
     bool write_cut_ {};
     Option<TextFieldError> error_;
     Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_, edited_;
+    Signal<void(EventContext &, const ClipboardImage &)> image_pasted_;
     Option<StateBinding<TextEditState>> binding_;
 
     auto describe() -> Result<empty, UiError>;
@@ -189,6 +191,10 @@ class TextFieldState {
     auto on_edited(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return edited_.connect(registry, rstd::move(callback));
     }
+    template <class F>
+    auto on_image_pasted(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+        return image_pasted_.connect(registry, rstd::move(callback));
+    }
     auto bind(UiSession &session, UiId id) -> Result<empty, TextFieldError>;
     auto set_read_only(bool read_only) -> Result<empty, TextFieldError>;
     auto reset_model(ref<str> text) -> Result<empty, TextFieldError>;
@@ -226,6 +232,16 @@ class TextField {
         if (!field)
             return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
         auto result = field->on_submitted(ui.bindings(), rstd::move(callback));
+        if (result.is_err())
+            return Err(TextFieldError { .ui = Some(UiError::Limit) });
+        return Ok(rstd::move(result).unwrap());
+    }
+    template <class F>
+    static auto on_image_pasted(UiDocument &ui, UiId id, F callback) -> Result<Binding, TextFieldError> {
+        auto field = ui.state<TextFieldState>(id);
+        if (!field)
+            return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
+        auto result = field->on_image_pasted(ui.bindings(), rstd::move(callback));
         if (result.is_err())
             return Err(TextFieldError { .ui = Some(UiError::Limit) });
         return Ok(rstd::move(result).unwrap());

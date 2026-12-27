@@ -39,11 +39,13 @@ void WaylandClipboard::emit_result(Serial id, ReadResult result) {
     event.type = EventType::ClipboardResult;
     event.clipboard_request = id;
     event.text = rstd::move(result.text);
+    event.clipboard_image = rstd::move(result.image);
     event.clipboard_error = result.error;
     emit_(sink_, rstd::move(event));
 }
 
-auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
+auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image) -> ReadResult {
+    const auto maximum = image ? ClipboardImage::limit : limit;
     Vec<u8> bytes;
     bool overflow {}, discard {};
     auto started = now();
@@ -91,7 +93,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
         }
         if (!(fds[0].revents & (ffi::POLLIN | ffi::disconnected)))
             continue;
-        unsigned char buffer[4096];
+        rstd::byte buffer[4096];
         for (unsigned batch {}; batch < 16; ++batch) {
             auto count = ffi::read(fd, buffer, sizeof(buffer));
             if (count == 0) {
@@ -108,13 +110,12 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
                 done = true;
                 break;
             }
-            if (!discard && !overflow && bytes.len() + usize(count) > usize(limit)) {
+            if (!discard && !overflow && bytes.len() + usize(count) > usize(maximum)) {
                 bytes.clear();
                 overflow = true;
             }
             if (!discard && !overflow)
-                for (long j {}; j < count; ++j)
-                    bytes.push(u8(buffer[j]));
+                bytes.extend_from_bytes(slice<rstd::byte>::from_raw_parts(buffer, usize(count)));
         }
     }
     ffi::close(fd);
@@ -123,7 +124,12 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
         error = Some(ClipboardError::Unavailable);
     if (error.is_none() && overflow)
         error = Some(ClipboardError::Limit);
-    if (error.is_none() && latin) {
+    if (error.is_none() && image) {
+        if (bytes.is_empty())
+            error = Some(ClipboardError::Failed);
+        else
+            result.image = ClipboardImage(*image, rstd::bytes::Bytes::from_vec(rstd::move(bytes)));
+    } else if (error.is_none() && latin) {
         String converted;
         for (auto byte : bytes) {
             auto value = u8(byte).to_primitive();
@@ -158,7 +164,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
     return result;
 }
 
-auto WaylandClipboard::start(int fd, Serial id, bool latin) -> Result<empty, ClipboardError> {
+auto WaylandClipboard::start(int fd, Serial id, bool latin, Option<ClipboardImageFormat> image) -> Result<empty, ClipboardError> {
     if (waker_.is_none()) {
         ffi::close(fd);
         return Err(ClipboardError::Unavailable);
@@ -169,8 +175,8 @@ auto WaylandClipboard::start(int fd, Serial id, bool latin) -> Result<empty, Cli
         return Err(ClipboardError::Failed);
     }
     auto state = rstd::sync::Arc<ReadState>::make(cancel);
-    auto task = rstd::thread::spawn([fd, latin, shared = state.clone(), wake = FrameWaker(*waker_)]() mutable {
-        auto result = read_pipe(fd, shared->cancel_fd, latin);
+    auto task = rstd::thread::spawn([fd, latin, image, shared = state.clone(), wake = FrameWaker(*waker_)]() mutable {
+        auto result = read_pipe(fd, shared->cancel_fd, latin, image);
         {
             auto lock = shared->result.lock().unwrap();
             *lock = Some(rstd::move(result));
@@ -314,6 +320,14 @@ void WaylandClipboard::mime(void *data, ffi::wl_data_offer *native, const char *
             entry->marker = source->id;
             break;
         }
+    for (unsigned i {}; i < ClipboardImage::format_count; ++i) {
+        if (entry->image && unsigned(*entry->image) <= i)
+            break;
+        if (*value == ClipboardImage::media_type(ClipboardImageFormat(i))) {
+            entry->image = Some(ClipboardImageFormat(i));
+            return;
+        }
+    }
     if (*value == "text/plain;charset=utf-8"_str)
         entry->utf8 = true;
     else if (*value == "text/plain;charset=UTF-8"_str)
@@ -344,6 +358,7 @@ void WaylandClipboard::selection(void *data, ffi::wl_data_device *, ffi::wl_data
     if (self.selection_ && self.selection_ != native)
         self.remove_offer(self.selection_);
     self.selection_ = native && self.offer(native) ? native : nullptr;
+    self.selection_left_ = false;
     auto entry = self.offer(self.selection_);
     if (entry)
         for (auto &source : self.sources_)
@@ -370,6 +385,7 @@ void WaylandClipboard::clear_device() {
         ffi::destroy_offer(entry.native);
     offers_.clear();
     selection_ = nullptr;
+    selection_left_ = false;
     if (device_) {
         if (ffi::device_version(device_) >= ffi::WL_DATA_DEVICE_RELEASE_SINCE_VERSION)
             ffi::release_device(device_);
@@ -404,7 +420,8 @@ void WaylandClipboard::remove(rstd::uint32_t name) {
 }
 
 void WaylandClipboard::lost_focus() {
-    remove_offer(selection_);
+    // A leave/enter pair in one dispatch may not carry a new selection.
+    selection_left_ = selection_ != nullptr;
     cancel_reads();
     for (usize i {}; i < sources_.len();) {
         if (sources_[i]->pending)
@@ -477,15 +494,16 @@ auto WaylandClipboard::write(Serial id, rstd::uint32_t serial, ref<str> text) ->
     return Ok(empty {});
 }
 
-auto WaylandClipboard::request(Serial id) -> Result<empty, ClipboardError> {
+auto WaylandClipboard::request(Serial id, ClipboardRead read) -> Result<empty, ClipboardError> {
     if (!id)
         return Err(ClipboardError::Failed);
     if (!device_)
         return Err(ClipboardError::Unsupported);
     auto entry = offer(selection_);
-    if (!entry)
+    if (!entry || selection_left_)
         return Err(ClipboardError::Unavailable);
-    if (!entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text && !entry->latin)
+    const auto image = read == ClipboardRead::ImageOrText ? entry->image : None<ClipboardImageFormat>();
+    if (!image && !entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text && !entry->latin)
         return Err(ClipboardError::Unsupported);
     drain();
     if (reads_.len() >= usize(32))
@@ -502,23 +520,27 @@ auto WaylandClipboard::request(Serial id) -> Result<empty, ClipboardError> {
         return Err(ClipboardError::Failed);
     }
     auto latin = !entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text;
-    auto started = start(fds[0], id, latin);
+    auto started = start(fds[0], id, latin, image);
     if (started.is_err()) {
         ffi::close(fds[1]);
         return started;
     }
-    auto mime = entry->utf8          ? "text/plain;charset=utf-8"
-                : entry->upper       ? "text/plain;charset=UTF-8"
-                : entry->plain       ? "text/plain"
-                : entry->utf8_string ? "UTF8_STRING"
-                : entry->text        ? "TEXT"
-                                     : "STRING";
+    auto mime = image ? ClipboardImage::mime_types[unsigned(*image)] : entry->utf8      ? "text/plain;charset=utf-8"
+                                                                   : entry->upper       ? "text/plain;charset=UTF-8"
+                                                                   : entry->plain       ? "text/plain"
+                                                                   : entry->utf8_string ? "UTF8_STRING"
+                                                                   : entry->text        ? "TEXT"
+                                                                                        : "STRING";
     ffi::offer_receive(entry->native, mime, fds[1]);
     ffi::close(fds[1]);
     return Ok(empty {});
 }
 
 void WaylandClipboard::drain() {
+    if (selection_left_) {
+        remove_offer(selection_);
+        selection_left_ = false;
+    }
     for (usize i {}; i < sources_.len();) {
         if (sources_[i]->pending && now() >= sources_[i]->deadline)
             remove_source(sources_[i]->native);

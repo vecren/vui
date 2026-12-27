@@ -139,7 +139,7 @@ struct Render {
                 return button;
             }
             if (tag == "TextField"_str)
-                return text_field(props, scope);
+                return input.basic_text_field(scope);
             if (tag == "Svg"_str || tag == "Image"_str)
                 return media_element(tag, props);
             if (tag == "ScrollView"_str)

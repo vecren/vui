@@ -162,7 +162,7 @@ class Window final : public gpu::SurfaceHost {
     auto capture(PointerKind kind, bool enabled) -> NativeCaptureResult;
     void set_pointer_cursor(Option<PointerCursorState> state);
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
-    auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
+    auto request_clipboard(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
     auto watch_desktop_appearance() -> Result<empty, DesktopPortalError>;

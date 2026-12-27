@@ -15,6 +15,7 @@ class WaylandClipboard {
         ffi::wl_data_offer *native {};
         bool utf8 {}, upper {}, plain {}, utf8_string {}, text {}, latin {};
         Serial marker {};
+        Option<ClipboardImageFormat> image;
     };
     struct Source {
         ffi::wl_data_source *native {};
@@ -25,6 +26,7 @@ class WaylandClipboard {
     struct ReadResult {
         TextInput text;
         Option<ClipboardError> error;
+        ClipboardImage image;
     };
     struct ReadState {
         int cancel_fd;
@@ -57,6 +59,7 @@ class WaylandClipboard {
     ffi::wl_seat *seat_ {};
     rstd::uint32_t manager_name_ {};
     ffi::wl_data_offer *selection_ {};
+    bool selection_left_ {};
     Vec<Offer> offers_;
     Vec<Box<Read>> reads_;
     Vec<Box<Source>> sources_;
@@ -93,8 +96,8 @@ class WaylandClipboard {
     void remove_source(ffi::wl_data_source *native, Option<ClipboardError> error = None());
     void remove_offer(ffi::wl_data_offer *native);
     void emit_result(Serial id, ReadResult result);
-    static auto read_pipe(int fd, int cancel, bool latin) -> ReadResult;
-    auto start(int fd, Serial id, bool latin = false) -> Result<empty, ClipboardError>;
+    static auto read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image = {}) -> ReadResult;
+    auto start(int fd, Serial id, bool latin = false, Option<ClipboardImageFormat> image = {}) -> Result<empty, ClipboardError>;
     static void cancel(Read &read, rstd::uint64_t value);
     void cancel_reads();
     static void write_pipe(int fd, int cancel, Vec<u8> bytes);
@@ -146,8 +149,9 @@ class WaylandClipboard {
     }
     void remove(rstd::uint32_t name);
     void lost_focus();
+    void gained_focus() { selection_left_ = false; }
     auto write(Serial id, rstd::uint32_t serial, ref<str> text) -> Result<empty, ClipboardError>;
-    auto request(Serial id) -> Result<empty, ClipboardError>;
+    auto request(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     void drain();
     auto wait(Index milliseconds) const -> Index;
     auto pending() const -> usize { return reads_.len() + pending_sources_; }

@@ -13,7 +13,12 @@ void X11Clipboard::finish(usize index, Option<ClipboardError> error) {
     event.type = EventType::ClipboardResult;
     event.clipboard_request = request->id;
     if (error.is_none()) {
-        if (request->target == ffi::XA_STRING) {
+        if (request->image) {
+            if (request->bytes.is_empty())
+                error = Some(ClipboardError::Failed);
+            else
+                event.clipboard_image = ClipboardImage(*request->image, rstd::bytes::Bytes::from_vec(rstd::move(request->bytes)));
+        } else if (request->target == ffi::XA_STRING) {
             String converted;
             for (auto byte : request->bytes) {
                 auto value = u8(byte).to_primitive();
@@ -56,11 +61,31 @@ void X11Clipboard::property(usize index, bool initial) {
     int format {};
     unsigned long count {}, after {};
     unsigned char *data {};
-    auto result = xlib_->XGetWindowProperty(display_, request.window, property_, 0, long((limit + 3) / 4 + 1), 1, ffi::AnyPropertyType, &type, &format, &count, &after, &data);
+    const auto maximum = request.image ? ClipboardImage::limit : limit;
+    auto result = xlib_->XGetWindowProperty(display_, request.window, property_, 0, long((maximum + 3) / 4 + 1), 1, ffi::AnyPropertyType, &type, &format, &count, &after, &data);
     if (result != ffi::Success) {
         if (data)
             xlib_->XFree(data);
         finish(index, Some(ClipboardError::Failed));
+        return;
+    }
+    if (initial && request.target == targets_) {
+        request.target = utf8_;
+        if (type == ffi::XA_ATOM && format == 32 && !after && data) {
+            const auto *atoms = reinterpret_cast<const ffi::Atom *>(data);
+            for (unsigned i {}; i < ClipboardImage::format_count && !request.image; ++i)
+                for (unsigned long j {}; j < count; ++j)
+                    if (images_[i] && atoms[j] == images_[i]) {
+                        request.image = Some(ClipboardImageFormat(i));
+                        request.target = images_[i];
+                        break;
+                    }
+        }
+        if (data)
+            xlib_->XFree(data);
+        if (after)
+            xlib_->XDeleteProperty(display_, request.window, property_);
+        convert(request);
         return;
     }
     if (initial && type == incr_) {
@@ -78,10 +103,10 @@ void X11Clipboard::property(usize index, bool initial) {
     if (type != request.target || format != 8 || (count && !data)) {
         if (data)
             xlib_->XFree(data);
-        finish(index, Some(ClipboardError::InvalidText));
+        finish(index, Some(request.image ? ClipboardError::Failed : ClipboardError::InvalidText));
         return;
     }
-    if (after || count > limit || request.bytes.len() > usize(limit - count)) {
+    if (after || count > maximum || request.bytes.len() > usize(maximum - count)) {
         if (data)
             xlib_->XFree(data);
         if (!request.incremental) {
@@ -101,8 +126,8 @@ void X11Clipboard::property(usize index, bool initial) {
             finish(index, Some(ClipboardError::Limit));
         return;
     }
-    for (unsigned long i {}; i < count; ++i)
-        request.bytes.push(u8(data[i]));
+    if (count)
+        request.bytes.extend_from_bytes(slice<rstd::byte>::from_raw_parts(reinterpret_cast<const rstd::byte *>(data), usize(count)));
     if (data)
         xlib_->XFree(data);
     if (!request.incremental || !count)
@@ -115,11 +140,14 @@ void X11Clipboard::open(const ffi::XlibDispatch &api, ffi::Display *display, ffi
     root_ = root;
     clipboard_ = xlib_->XInternAtom(display, "CLIPBOARD", 0);
     utf8_ = xlib_->XInternAtom(display, "UTF8_STRING", 0);
+    targets_ = xlib_->XInternAtom(display, "TARGETS", 0);
+    for (unsigned i {}; i < ClipboardImage::format_count; ++i)
+        images_[i] = xlib_->XInternAtom(display, ClipboardImage::mime_types[i], 0);
     property_ = xlib_->XInternAtom(display, "_VUI_CLIPBOARD", 0);
     incr_ = xlib_->XInternAtom(display, "INCR", 0);
 }
 
-auto X11Clipboard::request(Serial id) -> Result<empty, ClipboardError> {
+auto X11Clipboard::request(Serial id, ClipboardRead read) -> Result<empty, ClipboardError> {
     if (!display_ || !root_)
         return Err(ClipboardError::Unavailable);
     if (!id)
@@ -138,7 +166,7 @@ auto X11Clipboard::request(Serial id) -> Result<empty, ClipboardError> {
     auto request = Box<Request>::make();
     request->id = id;
     request->window = window;
-    request->target = utf8_;
+    request->target = read == ClipboardRead::ImageOrText && targets_ ? targets_ : utf8_;
     auto time = now();
     request->deadline = time > ~Serial {} - timeout_ns ? ~Serial {} : time + timeout_ns;
     convert(*request);
@@ -156,7 +184,11 @@ auto X11Clipboard::event(const ffi::XEvent &event) -> bool {
         if (event.type == ffi::SelectionNotify && event.xselection.selection == clipboard_ &&
             event.xselection.target == request.target && !request.incremental) {
             if (!event.xselection.property) {
-                if (request.target == utf8_) {
+                if (request.target == targets_ || request.image) {
+                    request.image = None();
+                    request.target = utf8_;
+                    convert(request);
+                } else if (request.target == utf8_) {
                     request.target = ffi::XA_STRING;
                     convert(request);
                 } else

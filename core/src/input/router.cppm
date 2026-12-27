@@ -82,7 +82,7 @@ class EventContext {
     auto activate_text_link(Serial id) -> bool;
     auto restart_text_input() -> Result<empty, InputError>;
     auto read_clipboard() -> Result<String, ClipboardError>;
-    auto request_clipboard() -> Result<Serial, ClipboardError>;
+    auto request_clipboard(ClipboardRead read = ClipboardRead::Text) -> Result<Serial, ClipboardError>;
     auto request_clipboard_write(ref<str>) -> Result<Serial, ClipboardError>;
     auto write_clipboard(ref<str>) -> Result<empty, ClipboardError>;
     template <class F>
@@ -391,7 +391,7 @@ class EventRouter {
     Option<TextInputState> delivered_text_state_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>> clipboard_read_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>> clipboard_write_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>> clipboard_request_;
+    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, ClipboardRead)>>>> clipboard_request_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>>
         clipboard_write_request_;
     struct ClipboardPending {
@@ -399,6 +399,7 @@ class EventRouter {
         UiId target;
         Serial focus_revision;
         bool write {};
+        ClipboardRead read {};
     };
     Vec<ClipboardPending> clipboard_pending_;
     struct WheelPassThrough {
@@ -795,8 +796,13 @@ class EventRouter {
         clipboard_pending_.retain([](const ClipboardPending &pending) {
             return pending.write;
         });
-        clipboard_request_ =
-            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>::make(rstd::move(request)));
+        clipboard_request_ = Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, ClipboardRead)>>>::make(
+            [request = rstd::move(request)](Serial id, ClipboardRead read) mutable {
+                if constexpr (requires { request(id, read); })
+                    return request(id, read);
+                else
+                    return request(id);
+            }));
         return Ok(empty {});
     }
     template <class Request>
@@ -815,7 +821,7 @@ class EventRouter {
     }
     auto clear_clipboard() -> Result<empty, InputError>;
     auto read_clipboard() -> Result<String, ClipboardError>;
-    auto request_clipboard(UiId target) -> Result<Serial, ClipboardError>;
+    auto request_clipboard(UiId target, ClipboardRead read = ClipboardRead::Text) -> Result<Serial, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(UiId target, Serial activation, ref<str> text) -> Result<Serial, ClipboardError>;
     auto native_capture(Index id, DeviceId device = 0) const -> NativeCaptureResult;

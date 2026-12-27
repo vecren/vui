@@ -12,6 +12,7 @@ namespace {
 struct TextFieldActions {
     OptionalAction<TextFieldSubmitAction::Signature> submitted;
     OptionalAction<TextFieldEditedAction::Signature> edited;
+    OptionalAction<TextFieldImageAction::Signature> image_pasted;
 };
 
 struct BasicTextFieldConfig {
@@ -39,7 +40,8 @@ struct BasicTextFieldConfig {
                  .secure = options.secure,
                  .obfuscation = options.obfuscation,
                  .wheel_scroll = options.wheel_scroll,
-                 .submit_on_enter = options.submit_on_enter };
+                 .submit_on_enter = options.submit_on_enter,
+                 .accept_images = bool(options.image_pasted) };
     }
 };
 
@@ -119,6 +121,7 @@ struct BasicTextFieldElement {
                 return Err(effect_error(updated.unwrap_err()));
             slot.get()->submitted = config->options.submitted;
             slot.get()->edited = config->options.edited;
+            slot.get()->image_pasted = config->options.image_pasted;
             return Ok(empty {});
         });
         context.on_mount([target, weak = slot.downgrade()](CommittedContext &committed) -> ComposeResult<EffectLease> {
@@ -127,7 +130,7 @@ struct BasicTextFieldElement {
                 return Err(id.unwrap_err());
             auto &document = committed.session().document();
             const auto invoke = [weak](auto member) {
-                return [weak, member](EventContext &, const TextEditState &value) {
+                return [weak, member](EventContext &, const auto &value) {
                     if (auto slot = weak.upgrade())
                         if (auto action = slot->get()->*member)
                             (*action)(value);
@@ -139,9 +142,13 @@ struct BasicTextFieldElement {
             auto edited = TextField::on_edited(document, *id, invoke(&TextFieldActions::edited));
             if (edited.is_err())
                 return Err(ComposeError(ComposeStage::Effect, edited.unwrap_err().ui));
-            return Ok(EffectLease([submitted = submitted.unwrap(), edited = edited.unwrap()]() mutable {
+            auto pasted = TextField::on_image_pasted(document, *id, invoke(&TextFieldActions::image_pasted));
+            if (pasted.is_err())
+                return Err(ComposeError(ComposeStage::Effect, pasted.unwrap_err().ui));
+            return Ok(EffectLease([submitted = submitted.unwrap(), edited = edited.unwrap(), pasted = pasted.unwrap()]() mutable {
                 submitted.disconnect();
                 edited.disconnect();
+                pasted.disconnect();
             }));
         });
         return Ok(node);

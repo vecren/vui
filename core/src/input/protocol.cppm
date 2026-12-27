@@ -196,6 +196,48 @@ enum class InputError { InvalidId,
                         Limit,
                         FocusCaptured,
                         FocusCancelled };
+enum class ClipboardRead { Text,
+                           ImageOrText };
+enum class ClipboardImageFormat { Png,
+                                  Jpeg,
+                                  Webp,
+                                  Gif };
+
+class ClipboardImage {
+    struct Data {
+        ClipboardImageFormat format;
+        rstd::bytes::Bytes bytes;
+        Data(ClipboardImageFormat type, rstd::bytes::Bytes value) : format(type), bytes(rstd::move(value)) {}
+    };
+    Option<rstd::sync::Arc<Data>> data_;
+
+  public:
+    static constexpr Index limit = 64 * 1024 * 1024;
+    static constexpr const char *mime_types[] { "image/png", "image/jpeg", "image/webp", "image/gif" };
+    static constexpr unsigned format_count = sizeof(mime_types) / sizeof(*mime_types);
+    ClipboardImage() = default;
+    ClipboardImage(ClipboardImageFormat format, rstd::bytes::Bytes bytes)
+        : data_(Some(rstd::sync::Arc<Data>::make(format, rstd::move(bytes)))) {}
+    ClipboardImage(const ClipboardImage &other) : data_(other.data_ ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>()) {}
+    auto operator=(const ClipboardImage &other) -> ClipboardImage & {
+        if (this != &other)
+            data_ = other.data_ ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
+        return *this;
+    }
+    ClipboardImage(ClipboardImage &&) = default;
+    auto operator=(ClipboardImage &&) -> ClipboardImage & = default;
+    auto present() const -> bool { return data_.is_some(); }
+    auto format() const -> ClipboardImageFormat { return (*data_)->format; }
+    static auto media_type(ClipboardImageFormat format) -> ref<str> {
+        return rstd::ffi::CStr::from_ptr(mime_types[unsigned(format)]).to_str().unwrap();
+    }
+    auto media_type() const -> ref<str> { return media_type(format()); }
+    auto bytes() const -> const rstd::bytes::Bytes & { return (*data_)->bytes; }
+    auto valid() const -> bool {
+        return present() && unsigned(format()) < format_count && !bytes().is_empty() && bytes().len() <= usize(limit);
+    }
+};
+
 struct TextInputSelection {
     Index start {};
     Option<Index> end;
@@ -443,6 +485,7 @@ struct InputEvent {
     TextTransaction transaction;
     Serial clipboard_request {};
     Option<ClipboardError> clipboard_error;
+    ClipboardImage clipboard_image;
     Serial activation {};
     Option<bool> window_focused;
     SemanticsAction semantic_action {};

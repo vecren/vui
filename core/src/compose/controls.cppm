@@ -96,6 +96,7 @@ auto pressable(Element content,
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);
 }
 using TextFieldSubmitAction = Action<void(const TextEditState &)>;
+using TextFieldImageAction = Action<void(const ClipboardImage &)>;
 using TextFieldEditedAction = Action<void(const TextEditState &)>;
 struct TextFieldInputOptions {
     // Secure input requires a single-line TextEdit.
@@ -115,6 +116,7 @@ struct BasicTextFieldOptions {
     TextInputAction input_action {};
     OptionalAction<TextFieldSubmitAction::Signature> submitted;
     OptionalAction<TextFieldEditedAction::Signature> edited;
+    OptionalAction<TextFieldImageAction::Signature> image_pasted;
     bool secure {};
     TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
     // Escape first cancels preedit, then releases focus without changing the committed text.

@@ -1968,7 +1968,7 @@ auto EventRouter::read_clipboard() -> Result<String, ClipboardError> {
     return (*clipboard_read_)->operator()();
 }
 
-auto EventRouter::request_clipboard(UiId target) -> Result<Serial, ClipboardError> {
+auto EventRouter::request_clipboard(UiId target, ClipboardRead read) -> Result<Serial, ClipboardError> {
     if (closed_ || !window_focused_ || focus_ != Some(target))
         return Err(ClipboardError::Unavailable);
     if (clipboard_request_.is_none())
@@ -1976,8 +1976,8 @@ auto EventRouter::request_clipboard(UiId target) -> Result<Serial, ClipboardErro
     if (clipboard_pending_.len() >= usize(32))
         return Err(ClipboardError::Limit);
     auto id = new_session();
-    clipboard_pending_.push({ id, target, focus_revision_ });
-    auto result = (*clipboard_request_)->operator()(id);
+    clipboard_pending_.push({ id, target, focus_revision_, false, read });
+    auto result = (*clipboard_request_)->operator()(id, read);
     if (result.is_err()) {
         clipboard_pending_.retain([&](const ClipboardPending &pending) {
             return pending.id != id;
@@ -2865,8 +2865,10 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
          (!input.text.present() || (input.type == EventType::TextInput && input.text.selection().is_some()))) ||
         (transaction_event && (!input.transaction.get() || input.text.present())) ||
         (!transaction_event && input.transaction.get()) ||
+        (input.clipboard_image.present() && (!clipboard_event || !input.clipboard_image.valid())) ||
         (clipboard_event &&
-         (!input.clipboard_request || input.text_session || (input.clipboard_error.is_some() == input.text.present()) ||
+         (!input.clipboard_request || input.text_session ||
+          unsigned(input.clipboard_error.is_some()) + unsigned(input.text.present()) + unsigned(input.clipboard_image.present()) != 1 ||
           input.text.selection().is_some() ||
           (input.clipboard_error.is_some() && unsigned(*input.clipboard_error) > unsigned(ClipboardError::Limit)))) ||
         (clipboard_write_event &&
@@ -2975,6 +2977,8 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         for (const auto &pending : clipboard_pending_)
             if (pending.id == input.clipboard_request && pending.write == clipboard_write_event &&
                 pending.focus_revision == focus_revision_ && focus_ == Some(pending.target)) {
+                if (input.clipboard_image.present() && pending.read != ClipboardRead::ImageOrText)
+                    return Err(InputError::InvalidEvent);
                 target = Some(UiId(pending.target));
                 break;
             }
@@ -3220,8 +3224,8 @@ auto EventContext::restart_text_input() -> Result<empty, InputError> {
     return router_.restart_text_input(event_.current);
 }
 auto EventContext::read_clipboard() -> Result<String, ClipboardError> { return router_.read_clipboard(); }
-auto EventContext::request_clipboard() -> Result<Serial, ClipboardError> {
-    return router_.request_clipboard(event_.current);
+auto EventContext::request_clipboard(ClipboardRead read) -> Result<Serial, ClipboardError> {
+    return router_.request_clipboard(event_.current, read);
 }
 auto EventContext::request_clipboard_write(ref<str> text) -> Result<Serial, ClipboardError> {
     return router_.request_clipboard_write(event_.current, event_.input.activation, text);

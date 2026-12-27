@@ -177,17 +177,18 @@ auto NativeProps::text_field(compose::CompositionContext &scope) const -> TextFi
 }
 }
 
-export namespace vui::js::detail {
-auto text_field(const Props &props, cx::CompositionContext &scope) -> cx::Element {
-    NativeProps values(props);
-    auto field = values.text_field(scope);
+namespace vui::js {
+auto NativeProps::basic_text_field(compose::CompositionContext &scope, compose::OptionalAction<compose::TextFieldImageAction::Signature> image_pasted) const -> compose::Element {
+    namespace cx = compose;
+    const auto &props = props_;
+    auto field = text_field(scope);
     const bool single = field.state.model.options().single_line;
-    auto family = values.optional<String>("family"_str);
+    auto family = optional<String>("family"_str);
     auto appearance = TextFieldStyle {};
     if (family)
         appearance.format.family = family->as_str();
     appearance.format.size = props.number("size"_str, 16);
-    if (values.has("lineHeight"_str)) {
+    if (has("lineHeight"_str)) {
         const auto height = props.number("lineHeight"_str);
         cx::require(height > 0, "expected a positive line height"_str);
         appearance.format.line_height = Some(Scalar(height));
@@ -208,6 +209,7 @@ auto text_field(const Props &props, cx::CompositionContext &scope) -> cx::Elemen
         .max_lines = field.max_lines,
         .submitted = rstd::move(field.submitted),
         .edited = rstd::move(field.edited),
+        .image_pasted = rstd::move(image_pasted),
     }
                        .with_input(field.input);
     auto element = cx::basic_text_field(field.state.model, rstd::move(options));

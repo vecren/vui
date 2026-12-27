@@ -831,7 +831,12 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         bool applied {};
         if (input.clipboard_error.is_some())
             error_ = Some(TextFieldError { .clipboard = input.clipboard_error });
-        else {
+        else if (input.clipboard_image.present()) {
+            if (options_.accept_images && !options_.secure && !value.composing) {
+                error_ = None();
+                image_pasted_.emit(context, input.clipboard_image).unwrap();
+            }
+        } else {
             applied = accept(edit_.insert(input.text.text()));
             if (applied) {
                 reset_native(context, value.composing);
@@ -1002,7 +1007,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             error_ = Some(TextFieldError { .edit = Some(TextEditError { .state = Some(version.unwrap_err()) }) });
             return;
         }
-        auto request = context.request_clipboard();
+        const bool images = options_.accept_images && !options_.secure && !value.composing;
+        auto request = context.request_clipboard(images ? ClipboardRead::ImageOrText : ClipboardRead::Text);
         if (request.is_ok()) {
             paste_request_ = Some(request.unwrap());
             paste_version_ = Some(version->version());

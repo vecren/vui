@@ -13,13 +13,15 @@ class X11Clipboard {
         Serial id {}, deadline {};
         ffi::Window window {};
         ffi::Atom target {};
+        Option<ClipboardImageFormat> image;
         bool incremental {}, overflow {};
         Vec<u8> bytes;
     };
     const ffi::XlibDispatch *xlib_ {};
     ffi::Display *display_ {};
     ffi::Window root_ {};
-    ffi::Atom clipboard_ {}, utf8_ {}, property_ {}, incr_ {};
+    ffi::Atom clipboard_ {}, utf8_ {}, property_ {}, incr_ {}, targets_ {};
+    ffi::Atom images_[ClipboardImage::format_count] {};
     Vec<Box<Request>> requests_;
     void *sink_ {};
     void (*emit_)(void *, InputEvent) {};
@@ -40,7 +42,7 @@ class X11Clipboard {
     X11Clipboard(const X11Clipboard &) = delete;
     auto operator=(const X11Clipboard &) -> X11Clipboard & = delete;
     void open(const ffi::XlibDispatch &api, ffi::Display *display, ffi::Window root);
-    auto request(Serial id) -> Result<empty, ClipboardError>;
+    auto request(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     auto event(const ffi::XEvent &event) -> bool;
     void expire();
     auto wait(Index milliseconds) const -> Index;

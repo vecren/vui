@@ -159,6 +159,7 @@ class NativeProps {
     auto bind_root(compose::Element, compose::CompositionContext &) const -> compose::Element;
     auto bind_outer(compose::Element, compose::CompositionContext &) const -> compose::Element;
     auto text_field(compose::CompositionContext &) const -> TextFieldProps;
+    auto basic_text_field(compose::CompositionContext &, compose::OptionalAction<compose::TextFieldImageAction::Signature> image_pasted = {}) const -> compose::Element;
     auto has(ref<str> name) const -> bool;
     auto string(ref<str> name) const -> String;
     auto integer(ref<str> name) const -> i32;

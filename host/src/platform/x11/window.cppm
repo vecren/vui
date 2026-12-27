@@ -186,10 +186,10 @@ class X11Window {
         if (display())
             api().XFlush(display());
     }
-    auto request_clipboard(Serial id) -> Result<empty, ClipboardError> {
+    auto request_clipboard(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError> {
         if (!input_.can_reserve(clipboard_.pending()))
             return Err(ClipboardError::Limit);
-        return clipboard_.request(id);
+        return clipboard_.request(id, read);
     }
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError> { return clipboard_owner_.write(text); }
     auto dispatch_state() -> bool;

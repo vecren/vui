@@ -170,7 +170,7 @@ auto Window::set_text_input(Option<TextInputState> value) -> NativeTextInputResu
         return value.is_none() ? NativeTextInputResult::Succeeded : NativeTextInputResult::Failed;
     return (*impl_->native)->set_text_input(rstd::move(value));
 }
-auto Window::request_clipboard(Serial) -> Result<empty, ClipboardError> {
+auto Window::request_clipboard(Serial, ClipboardRead) -> Result<empty, ClipboardError> {
     return Err(configured() ? ClipboardError::Unsupported : ClipboardError::Unavailable);
 }
 auto Window::request_clipboard_write(Serial, Serial, ref<str>) -> Result<empty, ClipboardError> {

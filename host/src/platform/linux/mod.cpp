@@ -438,11 +438,11 @@ auto Window::set_text_input(Option<TextInputState> state) -> NativeTextInputResu
         return (*impl_->embedded)->set_text_input(rstd::move(state));
     return state.is_some() ? NativeTextInputResult::Failed : NativeTextInputResult::Succeeded;
 }
-auto Window::request_clipboard(Serial id) -> Result<empty, ClipboardError> {
+auto Window::request_clipboard(Serial id, ClipboardRead read) -> Result<empty, ClipboardError> {
     if (impl_->x11.is_some())
-        return (*impl_->x11)->request_clipboard(id);
+        return (*impl_->x11)->request_clipboard(id, read);
     if (impl_->wayland.is_some())
-        return (*impl_->wayland)->input().request_clipboard(id);
+        return (*impl_->wayland)->input().request_clipboard(id, read);
     return Err(ClipboardError::Unavailable);
 }
 auto Window::request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError> {

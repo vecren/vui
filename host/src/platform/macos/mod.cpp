@@ -145,7 +145,7 @@ auto Window::set_text_input(Option<TextInputState> state) -> NativeTextInputResu
         return state.is_none() ? NativeTextInputResult::Succeeded : NativeTextInputResult::Failed;
     return (*impl_->native)->set_text_input(rstd::move(state));
 }
-auto Window::request_clipboard(Serial id) -> Result<empty, ClipboardError> {
+auto Window::request_clipboard(Serial id, ClipboardRead) -> Result<empty, ClipboardError> {
     if (!configured())
         return Err(ClipboardError::Unavailable);
     return (*impl_->native)->request_clipboard(id);

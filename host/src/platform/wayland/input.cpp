@@ -531,6 +531,7 @@ void WaylandInput::keyboard_enter(void *data, ffi::wl_keyboard *, rstd::uint32_t
     if (!surface || surface != self.surface_)
         return;
     self.keyboard_focused_ = true;
+    self.clipboard_.gained_focus();
     InputEvent event;
     event.type = EventType::WindowFocusGained;
     self.emit(rstd::move(event));
@@ -734,12 +735,12 @@ void WaylandInput::close_seat() {
     seat_name_ = 0;
 }
 
-auto WaylandInput::request_clipboard(Serial id) -> Result<empty, ClipboardError> {
+auto WaylandInput::request_clipboard(Serial id, ClipboardRead read) -> Result<empty, ClipboardError> {
     if (!keyboard_focused_)
         return Err(ClipboardError::Unavailable);
     if (!input_.can_reserve(clipboard_.pending()))
         return Err(ClipboardError::Limit);
-    return clipboard_.request(id);
+    return clipboard_.request(id, read);
 }
 
 auto WaylandInput::request_clipboard_write(Serial id, Serial token, ref<str> text) -> Result<empty, ClipboardError> {

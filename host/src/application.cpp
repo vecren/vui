@@ -37,8 +37,8 @@ auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::E
                                return window.write_clipboard(text);
                            })
             .is_err() ||
-        session.input().set_clipboard_request([&window](Serial id) {
-                           return window.request_clipboard(id);
+        session.input().set_clipboard_request([&window](Serial id, ClipboardRead read) {
+                           return window.request_clipboard(id, read);
                        })
             .is_err() ||
         session.input().set_clipboard_write_request([&window](Serial id, Serial activation, ref<str> text) {
