@@ -18,6 +18,8 @@ struct AndroidInsets {
 struct AndroidMetrics {
     SurfaceInfo surface;
     AndroidInsets safe_area, keyboard;
+    // Equals keyboard outside an IME animation.
+    AndroidInsets keyboard_target;
     Scalar font_scale { 1 }, refresh_hz { 60 };
 };
 } // namespace vui::host
@@ -38,7 +40,8 @@ class AndroidHost final : public gpu::SurfaceHost {
     auto attach(JNIEnv *, jobject surface) -> bool;
     void detach();
     void resize(Index width, Index height);
-    void metrics(Scalar density, Scalar font_scale, Scalar refresh, AndroidInsets safe, AndroidInsets ime);
+    void metrics(Scalar density, Scalar font_scale, Scalar refresh, AndroidInsets safe, AndroidInsets ime,
+                 AndroidInsets target);
     auto metrics() const -> AndroidMetrics;
     void active(bool value);
     void focus(bool value);

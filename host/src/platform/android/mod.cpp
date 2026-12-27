@@ -434,7 +434,8 @@ void AndroidHost::resize(Index width, Index height) {
     ++data_->generation;
     data_->update();
 }
-void AndroidHost::metrics(Scalar density, Scalar font_scale, Scalar refresh, AndroidInsets safe, AndroidInsets ime) {
+void AndroidHost::metrics(Scalar density, Scalar font_scale, Scalar refresh, AndroidInsets safe, AndroidInsets ime,
+                          AndroidInsets target) {
     if (!finite(density) || density <= 0 || !finite(font_scale) || font_scale <= 0 || !finite(refresh) || refresh <= 0)
         return;
     if (data_->metrics.surface.scale != density)
@@ -442,8 +443,12 @@ void AndroidHost::metrics(Scalar density, Scalar font_scale, Scalar refresh, And
     data_->metrics.surface.scale = density;
     data_->metrics.font_scale = font_scale;
     data_->metrics.refresh_hz = refresh;
-    data_->metrics.safe_area = { safe.left / density, safe.top / density, safe.right / density, safe.bottom / density };
-    data_->metrics.keyboard = { ime.left / density, ime.top / density, ime.right / density, ime.bottom / density };
+    auto logical = [density](AndroidInsets value) -> AndroidInsets {
+        return { value.left / density, value.top / density, value.right / density, value.bottom / density };
+    };
+    data_->metrics.safe_area = logical(safe);
+    data_->metrics.keyboard = logical(ime);
+    data_->metrics.keyboard_target = logical(target);
     data_->update();
 }
 auto AndroidHost::metrics() const -> AndroidMetrics { return data_->metrics; }

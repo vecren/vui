@@ -28,6 +28,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.HashSet;
 import java.util.List;
 
 public final class VuiView extends SurfaceView implements SurfaceHolder.Callback2, Choreographer.FrameCallback {
@@ -52,6 +53,9 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private EditorConnection editor;
     private SecureEditorConnection secureEditor;
     private boolean applyingText, imeVisible;
+    private final HashSet<WindowInsetsAnimation> keyboardAnimations = new HashSet<>();
+    private android.graphics.Insets currentKeyboard = android.graphics.Insets.NONE;
+    private android.graphics.Insets targetKeyboard = android.graphics.Insets.NONE;
 
     public VuiView(Context context) {
         super(context);
@@ -65,7 +69,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         setOnApplyWindowInsetsListener((view, insets) -> {
             if (handle == 0) return insets;
             long session = textSession;
-            boolean visible = updateMetrics(insets);
+            boolean visible = insets.isVisible(WindowInsets.Type.ime());
+            applyMetrics(insets);
             boolean dismissed = imeVisible && !visible && session != 0;
             imeVisible = visible;
             if (dismissed) nativeImeDismissed(handle, session);
@@ -73,8 +78,23 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
             return insets;
         });
         setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override public void onPrepare(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) keyboardAnimations.add(animation);
+            }
+
+            @Override public void onEnd(WindowInsetsAnimation animation) {
+                if (!keyboardAnimations.remove(animation) || !keyboardAnimations.isEmpty()) return;
+                currentKeyboard = targetKeyboard;
+                updateMetrics(getRootWindowInsets());
+                schedulePump();
+            }
+
             @Override public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> animations) {
+                currentKeyboard = insets.getInsets(WindowInsets.Type.ime());
+                if (keyboardAnimations.isEmpty()) targetKeyboard = currentKeyboard;
                 updateMetrics(insets);
+                // Keep a vsync available while the renderer finishes the previous IME frame.
+                if (!keyboardAnimations.isEmpty()) requestFrame();
                 schedulePump();
                 return insets;
             }
@@ -118,15 +138,16 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         if (schedule < 0 || !surfaceAvailable) accessibility.reset();
         else if (accessibility.enabled()) accessibility.publish(nativeSemantics(handle));
         if (schedule < 0) return;
-        if ((schedule & REQUEST_FRAME) != 0 && surfaceAvailable) {
-            if (!framePending) {
-                framePending = true;
-                if (timeline != null) timeline.post();
-                else Choreographer.getInstance().postFrameCallback(this);
-            }
-        }
+        if ((schedule & REQUEST_FRAME) != 0) requestFrame();
         int wait = schedule & (REQUEST_FRAME - 1);
         if (wait < 1000) handler.postDelayed(timedAdvance, Math.max(1, wait));
+    }
+
+    private void requestFrame() {
+        if (framePending || !surfaceAvailable || handle == 0) return;
+        framePending = true;
+        if (timeline != null) timeline.post();
+        else Choreographer.getInstance().postFrameCallback(this);
     }
 
     @Override
@@ -179,6 +200,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     void cancelBackGesture() { if (handle != 0) nativeBackGesture(handle, 2, 0); }
 
     public void close() {
+        keyboardAnimations.clear();
         accessibility.detach();
         handler.removeCallbacksAndMessages(null);
         cancelFrame();
@@ -205,6 +227,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     @Override protected void onDetachedFromWindow() {
         if (handle != 0) nativeWindowFocus(handle, false);
+        keyboardAnimations.clear();
         accessibility.detach();
         super.onDetachedFromWindow();
     }
@@ -230,7 +253,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     public void surfaceCreated(SurfaceHolder holder) {
         if (handle == 0) return;
         surfaceAvailable = nativeSurface(handle, holder.getSurface());
-        updateMetrics(getRootWindowInsets());
+        applyMetrics(getRootWindowInsets());
         schedulePump();
     }
 
@@ -238,7 +261,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (handle == 0) return;
         nativeResize(handle, width, height);
-        updateMetrics(getRootWindowInsets());
+        applyMetrics(getRootWindowInsets());
         schedulePump();
     }
 
@@ -266,19 +289,22 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         pump();
     }
 
-    private boolean updateMetrics(WindowInsets insets) {
-        if (handle == 0) return false;
-        android.graphics.Insets safe = android.graphics.Insets.NONE;
-        android.graphics.Insets ime = android.graphics.Insets.NONE;
-        if (insets != null) {
-            safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            ime = insets.getInsets(WindowInsets.Type.ime());
-        }
+    private void applyMetrics(WindowInsets insets) {
+        // Android dispatches the destination before the first animated inset.
+        targetKeyboard = insets == null ? android.graphics.Insets.NONE : insets.getInsets(WindowInsets.Type.ime());
+        if (keyboardAnimations.isEmpty()) currentKeyboard = targetKeyboard;
+        updateMetrics(insets);
+    }
+
+    private void updateMetrics(WindowInsets insets) {
+        if (handle == 0) return;
+        android.graphics.Insets safe = insets == null ? android.graphics.Insets.NONE :
+            insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
         nativeMetrics(handle, getResources().getDisplayMetrics().density,
-            getResources().getConfiguration().fontScale, refresh,
-            safe.left, safe.top, safe.right, safe.bottom, ime.left, ime.top, ime.right, ime.bottom);
-        return insets != null && insets.isVisible(WindowInsets.Type.ime());
+            getResources().getConfiguration().fontScale, refresh, safe.left, safe.top, safe.right, safe.bottom,
+            currentKeyboard.left, currentKeyboard.top, currentKeyboard.right, currentKeyboard.bottom,
+            targetKeyboard.left, targetKeyboard.top, targetKeyboard.right, targetKeyboard.bottom);
     }
 
     private void pointer(MotionEvent event, int index, int action, boolean history) {
@@ -664,7 +690,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native void nativeRedraw(long handle);
     private static native void nativeRedrawAsync(long handle, Runnable done);
     private static native void nativeMetrics(long handle, float density, float fontScale, float refresh,
-        int left, int top, int right, int bottom, int imeLeft, int imeTop, int imeRight, int imeBottom);
+        int left, int top, int right, int bottom, int imeLeft, int imeTop, int imeRight, int imeBottom,
+        int targetLeft, int targetTop, int targetRight, int targetBottom);
     private static native void nativePointer(long handle, int action, int pointer, int tool, int device,
         int buttons, int modifiers, long time, float x, float y, float pressure,
         long[] historyTimes, float[] history);

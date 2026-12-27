@@ -363,9 +363,10 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeRedrawAsync(JNIEnv *env, jclass
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeMetrics(JNIEnv *, jclass, jlong handle, jfloat density,
                                                          jfloat font_scale, jfloat refresh, jint left, jint top,
                                                          jint right, jint bottom, jint ime_left, jint ime_top,
-                                                         jint ime_right, jint ime_bottom) {
+                                                         jint ime_right, jint ime_bottom, jint target_left, jint target_top,
+                                                         jint target_right, jint target_bottom) {
     auto &host = AndroidBridge::host(handle);
-    host.metrics(density, font_scale, refresh, { double(left), double(top), double(right), double(bottom) }, { double(ime_left), double(ime_top), double(ime_right), double(ime_bottom) });
+    host.metrics(density, font_scale, refresh, { double(left), double(top), double(right), double(bottom) }, { double(ime_left), double(ime_top), double(ime_right), double(ime_bottom) }, { double(target_left), double(target_top), double(target_right), double(target_bottom) });
     AndroidBridge::get(handle).on_metrics_changed(host.metrics());
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativePointer(JNIEnv *env, jclass, jlong handle, jint action, jint pointer,
