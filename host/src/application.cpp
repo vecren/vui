@@ -50,8 +50,7 @@ auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::E
     return Ok(empty {});
 }
 
-auto WindowDriver::wait(Index milliseconds) -> HostEvents {
-    auto result = window.wait(milliseconds);
+static auto host_events(Window &window, Result<WindowEvents, gpu::Error> result) -> HostEvents {
     if (result.is_err()) {
         HostEvents events;
         events.error = Some(result.unwrap_err());
@@ -72,6 +71,16 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
     }
     return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake, rstd::move(events.desktop) };
 }
+
+auto WindowDriver::wait(Index milliseconds) -> HostEvents {
+    return host_events(window, window.wait(milliseconds));
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+auto WindowDriver::wait_with_runtime(Index milliseconds, const rstd::async::RuntimeTurn &turn) -> HostEvents {
+    return host_events(window, window.wait(milliseconds, turn.wait_fd));
+}
+#endif
 
 struct Application::Execution {
     ThreadedFrames frames;

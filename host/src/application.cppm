@@ -30,6 +30,9 @@ struct WindowDriver {
     Window &window;
     auto timing() -> FrameTiming { return window.timing(); }
     auto wait(Index milliseconds) -> HostEvents;
+#if defined(__linux__) && !defined(__ANDROID__)
+    auto wait_with_runtime(Index milliseconds, const rstd::async::RuntimeTurn &turn) -> HostEvents;
+#endif
 };
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error>;
 // UI methods and hooks run on the calling thread; renderer access stays private.

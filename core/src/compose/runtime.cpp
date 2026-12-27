@@ -2185,7 +2185,7 @@ void CompositionRuntime::retry_effects() {
 }
 
 void CompositionRuntime::close(UiSession &session) {
-    signal.get()->closed = true;
+    signal.get()->close();
     signal.get()->pending = false;
     auto root = rstd::exchange(slots_.get()->root, {});
     slots_.get()->clear();
@@ -3331,7 +3331,7 @@ void CompositionRuntime::enable_recompose_trace(usize capacity) {
 
 void Composition::close() {
     if (runtime_)
-        runtime_.get()->signal.get()->closed = true;
+        runtime_.get()->signal.get()->close();
     binding_.disconnect();
 }
 

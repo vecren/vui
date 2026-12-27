@@ -13,6 +13,11 @@ a JSX tree without mounting a window.
 [Native components in TSX](native-components.md) covers binding generation,
 root modifiers and input ownership.
 
+## Async work
+
+[Async work on the UI thread](async.md) covers Compose effects, background
+tasks, file I/O and integration with a native event loop.
+
 ## Window automation
 
 [Debug a window](debugging.md) explains how to attach a service to a UI session

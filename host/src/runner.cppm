@@ -177,7 +177,10 @@ class SessionRunner {
     auto stats() const -> RunStats { return stats_; }
     auto animating() const -> bool { return animating_; }
     auto frame_requested() const -> bool { return session_.frame_requested(); }
-    auto next_wait(FrameTiming timing) -> Index {
+    auto next_wait(FrameTiming timing, bool waiting_on_runtime = false) -> Index {
+        auto tasks = session_.local_wait();
+        if (!closing_ && tasks.immediate)
+            return 0;
         if ((dirty_ || request_close_ || request_redraw_ || session_.delivery_pending()) && !closing_)
             return 0;
         const auto schedule = session_.advance_schedule();
@@ -194,6 +197,8 @@ class SessionRunner {
         }
         if (deadline)
             wait = rstd::min(wait, Index(*deadline <= timing.now_ns ? 0 : (rstd::min(*deadline - timing.now_ns, Serial(1'000'000'000)) + 999'999) / 1'000'000));
+        if (!closing_ && tasks.active && !(waiting_on_runtime && tasks.wait_fd))
+            wait = rstd::min(wait, Index(8));
         return wait;
     }
     template <class Hooks, class Wake = detail::AdvanceOnWake>
@@ -260,6 +265,9 @@ class SessionRunner {
             }
         }
         if (!closing_) {
+            auto tasks = session_.poll_local();
+            if (!tasks)
+                return Err(RunError { RunStage::Session, Some(tasks.unwrap_err()) });
             const bool suspended = (events.suspended && *events.suspended) || (events.minimized && *events.minimized);
             frames_.set_suspended(suspended);
             frames_.set_surface(events.extent, events.surface.generation);
@@ -276,7 +284,7 @@ class SessionRunner {
             bool advance = !advanced_surface_ || *advanced_surface_ != events.surface || redraw ||
                            !events.input.is_empty() || !events.desktop.is_empty() || events.dropped_input || close_requested ||
                            minimized_ != events.minimized || suspended_ != events.suspended;
-            if (advance || !events.renderer_wake) {
+            if (advance || !events.renderer_wake || tasks->ran) {
                 ++stats_.application_wakes;
                 auto notified = wake(events);
                 if (notified.is_err())
@@ -361,7 +369,12 @@ class SessionRunner {
         } guard { driving_ };
         decltype(auto) platform = rstd::as<HostDriver>(driver);
         for (;;) {
-            auto events = platform.wait(next_wait(platform.timing()));
+            auto events = [&] {
+                if constexpr (requires { driver.wait_with_runtime(Index {}, session_.local_wait()); })
+                    return driver.wait_with_runtime(next_wait(platform.timing(), true), session_.local_wait());
+                else
+                    return platform.wait(next_wait(platform.timing()));
+            }();
             auto result = pump_with_clock(events, [&] {
                 return platform.timing();
             },

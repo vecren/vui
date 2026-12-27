@@ -964,7 +964,7 @@ auto X11Window::synchronize() -> Result<empty, X11WindowError> {
     return dispatch();
 }
 
-auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+auto X11Window::wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
     -> Result<empty, gpu::Error> {
     dispatch_displays();
     if (displays_.failed()) {
@@ -990,6 +990,7 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
     fds.clear();
     fds.push({ fd(), ffi::POLLIN, 0 });
     fds.push({ wake_fd, ffi::POLLIN, 0 });
+    fds.push({ runtime_fd, ffi::POLLIN, 0 });
     flush();
     connection_.copy_internal(poll_connections_);
     auto first_internal_fd = fds.len();

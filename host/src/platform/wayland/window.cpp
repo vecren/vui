@@ -713,7 +713,7 @@ auto WaylandWindow::roundtrip() -> Result<empty, WaylandWindowError> {
     return Ok(empty {});
 }
 
-auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
     -> Result<empty, gpu::Error> {
     auto native_display = display();
     auto &input = connection_.input();
@@ -731,7 +731,9 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial obse
     input.clipboard().drain();
     redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
     auto timeout = input.clipboard().wait(input.repeat_wait(milliseconds));
-    ffi::pollfd descriptors[] { { ffi::wl_display_get_fd(native_display), ffi::POLLIN, 0 }, { wake_fd, ffi::POLLIN, 0 } };
+    ffi::pollfd descriptors[] { { ffi::wl_display_get_fd(native_display), ffi::POLLIN, 0 },
+                                { wake_fd, ffi::POLLIN, 0 },
+                                { runtime_fd, ffi::POLLIN, 0 } };
     if (ffi::wl_display_flush(native_display) < 0) {
         if (ffi::error_number() != ffi::EAGAIN) {
             ffi::wl_display_cancel_read(native_display);
@@ -739,7 +741,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial obse
         }
         descriptors[0].events |= ffi::POLLOUT;
     }
-    auto fds = mut_ref<ffi::pollfd[]>::from_raw_parts(descriptors, usize(2));
+    auto fds = mut_ref<ffi::pollfd[]>::from_raw_parts(descriptors, usize(3));
     if (!poll_window(fds, timeout, redraw || dispatched_events)) {
         ffi::wl_display_cancel_read(native_display);
         return Err(gpu::Error { gpu::Stage::Surface });

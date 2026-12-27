@@ -184,7 +184,7 @@ class WaylandWindow {
     auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto portal_parent() -> Result<Option<String>, DesktopPortalError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;
-    auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+    auto wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
     auto take_input() -> Vec<InputEvent>;
     auto take_dropped_input() -> Serial { return connection_.input().take_dropped_input(); }

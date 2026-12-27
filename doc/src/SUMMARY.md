@@ -10,6 +10,7 @@
     - [Custom layouts](guide/custom-layouts.md)
     - [Static JSX hosts](guide/static-jsx.md)
     - [Layout inspection](guide/layout-inspection.md)
+  - [Async work on the UI thread](guide/async.md)
   - [Debug a window](guide/debugging.md)
   - [Native components in TSX](guide/native-components.md)
 - [Reference](reference/index.md)

@@ -171,7 +171,7 @@ class X11Window {
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto dispatch(bool bounded = false) -> Result<empty, X11WindowError>;
     auto synchronize() -> Result<empty, X11WindowError>;
-    auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+    auto wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
     static auto surface_extension() -> const char *;
     static auto create_surface(const vvk::Instance &instance, const WindowOwner<X11Window> &native)

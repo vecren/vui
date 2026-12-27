@@ -248,6 +248,10 @@ struct ComposeSignal {
     Serial committed_revision {};
     bool published {};
     ComposeDiagnostics diagnostics;
+#if !__is_target_os(unknown)
+    rstd::collections::BTreeMap<Serial, rstd::async::AbortOnDropHandle<void>> launched;
+#endif
+    void close();
     void invalidate();
     void report(ComposeError value, Option<Serial> committed = {});
 };

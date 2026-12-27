@@ -42,6 +42,11 @@ class UiTest {
         if (elapsed_ns > ~Serial {} - now_)
             return Err(TestError { TestStage::Clock });
         now_ += elapsed_ns;
+#if !__is_target_os(unknown)
+        auto tasks = session_.poll_local();
+        if (!tasks)
+            return Err(TestError { TestStage::Advance, Some(tasks.unwrap_err()) });
+#endif
         auto advanced = session_.advance(events, { now_, {}, Some(now_) }, surface_);
         if (advanced.is_err())
             return Err(TestError { TestStage::Advance, Some(advanced.unwrap_err()) });
@@ -56,6 +61,10 @@ class UiTest {
             auto result = pump({}, frame ? step_ns : Serial {});
             if (result.is_err())
                 return Err(result.unwrap_err());
+#if !__is_target_os(unknown)
+            if (session_.local_wait().immediate)
+                continue;
+#endif
             if (!result->animations_active && !result->state_pending)
                 return Ok(result.unwrap());
         }

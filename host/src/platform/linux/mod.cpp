@@ -626,6 +626,9 @@ auto Window::set_mode(WindowMode mode) -> Result<empty, WindowModeError> {
     return Err(WindowModeError::Unavailable);
 }
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
+    return wait(milliseconds, None());
+}
+auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) -> Result<WindowEvents, gpu::Error> {
     if (impl_->wake.is_none())
         return Err(gpu::Error { gpu::Stage::State });
     auto &wake = *impl_->wake;
@@ -633,15 +636,16 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     detail::WindowWake reason {};
     auto timeout = wake->take(reason) || !impl_->desktop_events.is_empty() ? 0 : milliseconds;
     bool redraw = reason == detail::WindowWake::Redraw;
+    const int runtime_fd = runtime ? runtime->as_raw_fd() : -1;
     if (impl_->wayland.is_some()) {
         const bool manual_frame = (*impl_->wayland)->frame_signal_pending();
-        auto result = (*impl_->wayland)->wait_for_events(timeout, wake->fd, impl_->observed_display_revision, redraw);
+        auto result = (*impl_->wayland)->wait_for_events(timeout, wake->fd, runtime_fd, impl_->observed_display_revision, redraw);
         if (result.is_err())
             return Err(result.unwrap_err());
         if (manual_frame && !(*impl_->wayland)->frame_signal_pending() && reason < detail::WindowWake::Application)
             reason = detail::WindowWake::Application;
     } else if (impl_->x11.is_some()) {
-        auto result = (*impl_->x11)->wait_for_events(timeout, wake->fd, impl_->observed_display_revision, redraw);
+        auto result = (*impl_->x11)->wait_for_events(timeout, wake->fd, runtime_fd, impl_->observed_display_revision, redraw);
         if (result.is_err())
             return Err(result.unwrap_err());
     } else if (impl_->embedded.is_some()) {

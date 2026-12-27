@@ -7,8 +7,12 @@ import :frame.content;
 import :memory;
 import :state.bindings;
 import :runtime.delivery;
+#if !__is_target_os(unknown)
+import :runtime.async;
+#endif
 import :runtime.update;
 import :semantics;
+import rstd;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -23,7 +27,8 @@ enum class SessionStage {
     Apply,
     Limit,
     Backpressure,
-    Animation
+    Animation,
+    Async
 };
 struct SessionError {
     SessionStage stage;
@@ -33,6 +38,7 @@ struct SessionError {
     Option<ApplyError> apply {};
     usize processed_events {};
     Option<AnimationError> animation {};
+    Option<rstd::io::ErrorKind> async_error {};
 };
 struct ContentScanStats {
     Serial checked {}, lists {}, operations {}, notified_sources {}, initial_scans {}, full_fallbacks {};
@@ -119,6 +125,10 @@ class UiSession {
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
     rstd::rc::Rc<detail::DeliveryOwner> deliveries_;
+#if !__is_target_os(unknown)
+    Option<Box<detail::UiTasks>> tasks_;
+    auto task_runtime(bool local) -> Result<rstd::async::Runtime *, UiError>;
+#endif
     MutationReporting mutation_reporting_ { MutationReporting::All };
     Vec<MutationResult> mutations_;
     Vec<UiId> motion_paint_;
@@ -231,6 +241,41 @@ class UiSession {
     auto state_bindings() -> UiStateBindings & { return state_bindings_; }
     auto updates() -> UiUpdates & { return updates_; }
     auto delivery_pending() const -> bool { return deliveries_->queue->pending(); }
+#if !__is_target_os(unknown)
+    auto ui_executor() -> Result<rstd::async::AnyExecutor, UiError>;
+    auto local_wait() const [[clang::lifetimebound]] -> rstd::async::RuntimeTurn {
+        return tasks_ ? (*tasks_)->turn : rstd::async::RuntimeTurn {};
+    }
+    auto poll_local() [[clang::lifetimebound]] -> Result<rstd::async::RuntimeTurn, SessionError>;
+    template <rstd::async::AwaitableInput A>
+    auto spawn_local(A task) -> Result<rstd::async::JoinHandle<rstd::async::await_output_t<A>>, UiError> {
+        auto runtime = task_runtime(true);
+        if (!runtime)
+            return Err(runtime.unwrap_err());
+        return Ok((*runtime)->spawn_local(rstd::move(task)));
+    }
+    template <class F>
+    auto spawn_local_with(F &&start) -> Result<rstd::async::JoinHandle<rstd::async::await_output_t<rstd::mtp::invoke_result_t<F &>>>, UiError> {
+        auto runtime = task_runtime(true);
+        if (!runtime)
+            return Err(runtime.unwrap_err());
+        return Ok((*runtime)->spawn_local_with(rstd::forward<F>(start)));
+    }
+    template <rstd::async::AwaitableInput A>
+    auto spawn(A task) -> Result<rstd::async::JoinHandle<rstd::async::await_output_t<A>>, UiError> {
+        auto runtime = task_runtime(false);
+        if (!runtime)
+            return Err(runtime.unwrap_err());
+        return Ok((*runtime)->spawn(rstd::move(task)));
+    }
+    template <class F>
+    auto spawn_with(F &&start) -> Result<rstd::async::JoinHandle<rstd::async::await_output_t<rstd::mtp::invoke_result_t<F &>>>, UiError> {
+        auto runtime = task_runtime(false);
+        if (!runtime)
+            return Err(runtime.unwrap_err());
+        return Ok((*runtime)->spawn_with(rstd::forward<F>(start)));
+    }
+#endif
     template <class T, class F>
     auto receiver(F callback, UiDelivery mode = UiDelivery::Fifo) -> Result<UiReceiver<T>, UiError> {
         if (!deliveries_->local())

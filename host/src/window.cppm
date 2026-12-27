@@ -146,6 +146,9 @@ class Window final : public gpu::SurfaceHost {
     auto actual_transparency() const -> Option<WindowTransparency>;
     auto synchronize() -> Result<empty, gpu::Error>;
     auto wait(Index milliseconds) -> Result<WindowEvents, gpu::Error>;
+#if defined(__linux__) && !defined(__ANDROID__)
+    auto wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) -> Result<WindowEvents, gpu::Error>;
+#endif
     auto poll() -> Result<WindowEvents, gpu::Error> { return wait(0); }
     auto timing() const -> FrameTiming;
     auto presentation_timing_enabled() const -> bool override;

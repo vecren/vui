@@ -50,6 +50,14 @@ auto ComposeError::operator=(ComposeError other) -> ComposeError & {
     return *this;
 }
 
+void ComposeSignal::close() {
+    closed = true;
+#if !__is_target_os(unknown)
+    // Closing a composition can precede disposal of its effect leases by one update.
+    auto cancelled = rstd::exchange(launched, {});
+#endif
+}
+
 void ComposeSignal::invalidate() {
     if (closed)
         return;

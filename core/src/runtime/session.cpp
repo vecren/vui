@@ -492,6 +492,9 @@ UiSession::~UiSession() {
     content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();
+#if !__is_target_os(unknown)
+    tasks_ = None();
+#endif
     document_.clear_phase_observations();
     document_.bindings().set_waker(None());
     state_bindings_.close();
@@ -934,6 +937,9 @@ auto UiSession::close() -> Result<empty, SessionError> {
     content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();
+#if !__is_target_os(unknown)
+    tasks_ = None();
+#endif
     state_bindings_.close();
     motion_.close();
     frame_content_.close();

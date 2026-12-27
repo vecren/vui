@@ -237,4 +237,34 @@ auto effect(
                 site.source),
             site.source);
 }
+#if !__is_target_os(unknown)
+template <class F>
+    requires rstd::mtp::same_as<rstd::mtp::invoke_result_t<F &>, rstd::async::coro<void>>
+[[clang::annotate("vui.compose.hook.v2")]]
+void launched_effect(
+    EffectKeys keys,
+    [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F start,
+    CallSite site = {}) {
+    auto *scope = compiler::context(site);
+    require(scope->effect(
+                scope->slot(site.id),
+                rstd::move(keys),
+                [signal = scope->signal(), start = rstd::move(start)](CommittedContext &context) mutable -> ComposeResult<EffectLease> {
+                    auto owner = signal.upgrade();
+                    if (!owner || owner->get()->closed)
+                        return Err(ComposeError(ComposeStage::Closed));
+                    auto task = context.session().spawn_local_with(rstd::move(start));
+                    if (!task)
+                        return Err(ComposeError(ComposeStage::Effect, Some(task.unwrap_err())));
+                    auto id = new_session();
+                    owner->get()->launched.insert(id, rstd::async::AbortOnDropHandle<void>(task.unwrap()));
+                    return Ok(EffectLease([signal = signal.clone(), id] {
+                        if (auto current = signal.upgrade())
+                            (void)current->get()->launched.remove(id);
+                    }));
+                },
+                site.source),
+            site.source);
+}
+#endif
 } // namespace vui::compose

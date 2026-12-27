@@ -1,0 +1,23 @@
+[package]
+name = "vui-async"
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vui-async"
+module = "vui.examples.async"
+sources = ["main.cppm"]
+link-stdlib = false
+
+[dependencies]
+vui-compose-plugin = { workspace = true }
+vui = { workspace = true }
+vui-examples = { workspace = true }
+rstd-std = { workspace = true }
+rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
+
+[[when]]
+condition = 'target.os == "macos"'
+
+[when.usage]
+system-libraries = ["c++"]
