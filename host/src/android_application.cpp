@@ -187,7 +187,8 @@ struct AndroidBridge {
                 host.detach();
                 return false;
             }
-            data.frames = Some(Box<ThreadedFrames>::make(data.session, true, Some(host.waker(true))));
+            const gpu::DrawOptions draw { .timings = true, .clip_elision = true };
+            data.frames = Some(Box<ThreadedFrames>::make(data.session, true, Some(host.waker(true)), draw));
             (*data.frames)->set_diagnostics_enabled(data.diagnostics_enabled);
             auto started = (*data.frames)->start(data.renderer);
             if (started.is_err()) {

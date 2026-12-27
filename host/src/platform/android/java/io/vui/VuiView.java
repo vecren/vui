@@ -47,6 +47,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private final VuiAccessibility accessibility;
     private long handle;
     private long frameSequence;
+    private boolean imeFramePending;
+    private long imeSample, imeExpected, imeDeadline, imeVsyncId;
     private boolean framePending, surfaceAvailable;
     private long textSession, textRevision;
     private boolean textSearchAction, textSecure;
@@ -126,7 +128,12 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     private void pump(boolean technicalWake) {
         long now = System.nanoTime();
-        pump(now, now, 0, 0, -1, 0, technicalWake);
+        if (imeFramePending) {
+            imeFramePending = false;
+            pump(now, imeSample, imeExpected, imeDeadline, imeVsyncId, ++frameSequence, technicalWake);
+        } else {
+            pump(now, now, 0, 0, -1, 0, technicalWake);
+        }
     }
 
     private void pump(long now, long sample, long expected, long deadline, long vsyncId, long sequence,
@@ -159,10 +166,23 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private void pumpFrame(long sample, long expected, long deadline, long vsyncId) {
         if (!framePending) return;
         framePending = false;
-        if (surfaceAvailable) pump(System.nanoTime(), sample, expected, deadline, vsyncId, ++frameSequence, true);
+        if (!surfaceAvailable) return;
+        if (keyboardAnimations.isEmpty()) {
+            pump(System.nanoTime(), sample, expected, deadline, vsyncId, ++frameSequence, true);
+            return;
+        }
+        // Choreographer dispatches vsync before this frame's animated insets.
+        // Merge the two wakes so the renderer sees the latest keyboard position.
+        imeFramePending = true;
+        imeSample = sample;
+        imeExpected = expected;
+        imeDeadline = deadline;
+        imeVsyncId = vsyncId;
+        scheduleRendererPump();
     }
 
     private void cancelFrame() {
+        imeFramePending = false;
         handler.removeCallbacks(timedAdvance);
         if (timeline != null) timeline.remove();
         else Choreographer.getInstance().removeFrameCallback(this);
