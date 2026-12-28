@@ -5,6 +5,7 @@ module vui.rich_text;
 import :component;
 import vui;
 import veccss;
+import :math;
 import rstd;
 
 using namespace rstd::prelude;
@@ -29,12 +30,42 @@ struct RichTextDocument::Data {
     veccss::Document tree;
     Vec<veccss::ComputedStyle> styles;
     Serial revision;
+    HashMap<veccss::NodeId, rich_text_detail::Formula> formulas;
+    struct InlineSpan {
+        veccss::NodeId id;
+        ref<str> name, alternate;
+    };
+    Vec<InlineSpan> inline_spans;
     MemoryVector<ref<str>> image_sources { memory_allocator(MemoryKind::Text) };
+
+    void read_inline_span(veccss::NodeId id, const veccss::Node &node) {
+        const auto name = node.attribute("data-vui-inline"_str);
+        if (!name || (*name)->is_empty() || node.children.len() != usize(1))
+            return;
+        const auto &child = tree.node(node.children[usize()]);
+        const auto &style = styles[usize(id)];
+        if (!child.is_text() || child.text.is_empty() || style.display != veccss::Display::Inline ||
+            style.visibility != veccss::Visibility::Visible)
+            return;
+        for (auto parent = node.parent; parent != veccss::no_node; parent = tree.node(parent).parent)
+            if (styles[usize(parent)].display == veccss::Display::None)
+                return;
+        inline_spans.push({ id, *name, child.text.as_str() });
+    }
 
     Data(veccss::Document tree, Vec<veccss::ComputedStyle> styles, Serial revision)
         : tree(rstd::move(tree)), styles(rstd::move(styles)), revision(revision) {
         auto seen = HashSet<ref<str>>::make();
+        veccss::NodeId next {};
         for (const auto &node : this->tree.nodes()) {
+            auto id = next++;
+            if (node.name.as_str() == "span"_str)
+                read_inline_span(id, node);
+            if (node.name.as_str() == "math"_str) {
+                auto formula = rich_text_detail::MathReader { this->tree }.parse(id);
+                if (formula.expression || !formula.source.is_empty())
+                    formulas.insert(veccss::NodeId(id), rstd::move(formula));
+            }
             if (node.role != veccss::ContentRole::Image || node.resource.is_empty())
                 continue;
             if (seen.insert(node.resource.as_str()))
@@ -318,6 +349,13 @@ auto glyph_shadows(const veccss::TextRequest &request, veccss::ParagraphLayout &
     return shadows;
 }
 
+struct Replacement {
+    TextRange range;
+    veccss::NodeId id;
+    String text;
+};
+using Replacements = Option<Arc<Vec<Replacement>>>;
+
 struct Paragraph {
     TextLayout layout;
     Color base;
@@ -325,6 +363,7 @@ struct Paragraph {
     TextDecorations decorations;
     TextInlineImages inline_images;
     MemoryVector<GlyphShadow> shadows;
+    Replacements replacements;
 };
 
 struct TextAdapter {
@@ -545,7 +584,14 @@ struct TextAdapter {
             if (!visible->lines().is_empty() && visible->lines()[usize()].byte_end > 0)
                 layout = visible.unwrap();
         }
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result) }));
+        Vec<Replacement> values;
+        for (const auto &image : request.images)
+            if (image.replacement)
+                values.push({ { image.range.begin, image.range.end }, image.id, String::make(image.source) });
+        Replacements replacements;
+        if (!values.is_empty())
+            replacements = Some(Arc<Vec<Replacement>>::make_in(allocator.clone(), rstd::move(values)));
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(replacements) }));
         return Ok(rstd::move(result));
     }
 };
@@ -583,8 +629,14 @@ void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragra
     if (!paragraph.data)
         return;
     auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
-    if (!data)
+    if (!data) {
+        if (auto formula = rstd::any::downcast_ref<FormulaPaint>(paragraph.data->deref())) {
+            if (batch)
+                batch->finish();
+            (*formula)->draw(sink.canvas, { point.x, point.y });
+        }
         return;
+    }
     auto &canvas = sink.canvas;
     bool grouped = false;
     if (batch) {
@@ -863,12 +915,30 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
 
 namespace vui::rich_text_detail {
 
+auto placeholder_layout(const InlineTextPlaceholder &box, Scalar em) -> Option<veccss::InlinePlaceholder> {
+    const auto baseline = box.baseline ? *box.baseline : box.height;
+    const TextInlineObject object { .advance = box.width, .ascent = baseline, .descent = box.height - baseline, .unit = box.unit };
+    auto scaled = object.scaled(em);
+    if (!scaled)
+        return None();
+    const auto height = scaled->ascent + scaled->descent;
+    if (scaled->advance <= 0 || height <= 0)
+        return None();
+    return Some(veccss::InlinePlaceholder { { scaled->advance, height }, scaled->ascent });
+}
+
 struct View {
     rstd::rc::Weak<ReadSelection> selection;
     bool selectable {};
     RichTextDocument source;
     compose::OptionalAction<RichTextLinkAction::Signature> on_link;
     HashMap<ref<str>, ImageData> images;
+    struct Slot {
+        ref<str> alternate;
+        veccss::InlinePlaceholder box;
+    };
+    HashMap<veccss::NodeId, Slot> placeholders;
+    Vec<veccss::NodeId> child_nodes;
     Option<Rc<veccss::Layout>> placed;
 
     View(RichTextDocument source, const RichTextOptions &options)
@@ -881,7 +951,29 @@ struct View {
 
     auto revision() const -> Serial { return source.data_->revision; }
 
-    auto layout(UiDocument &document, Scalar width) const -> Result<Rc<veccss::Layout>, UiError> {
+    auto inline_children(const RichTextOptions &options) -> Vec<compose::Element> {
+        Vec<compose::Element> children;
+        if (!options.inline_content)
+            return children;
+        for (const auto &span : source.data_->inline_spans) {
+            auto content = (*options.inline_content)(span.name);
+            if (!content)
+                continue;
+            auto layout = placeholder_layout(content->placeholder, source.data_->styles[usize(span.id)].font_size);
+            if (!layout)
+                continue;
+            placeholders.insert(veccss::NodeId(span.id), Slot { span.alternate, layout.unwrap() });
+            child_nodes.push(veccss::NodeId(span.id));
+            // One concrete child per occurrence, including empty and multi-root content.
+            auto body = content->children.compose(compose::Key { revision() }, UiTextValue(span.alternate));
+            auto slot = compose::stack({ .modifier = compose::Modifier {}.clip(), .hit_self = false }, { rstd::move(body) });
+            auto semantics = SemanticsProperties { .role = SemanticsRole::Text, .label = String::make(span.alternate) };
+            children.push(compose::with_semantics(rstd::move(slot), rstd::move(semantics)).key(compose::Key { span.id }));
+        }
+        return children;
+    }
+
+    auto layout(UiDocument &document, Scalar width, bool unbounded) const -> Result<Rc<veccss::Layout>, UiError> {
         const CssTextBackend adapter { document };
         const auto &data = *source.data_;
         const auto lookup = [this](ref<str> url) -> Option<veccss::Size> {
@@ -892,12 +984,36 @@ struct View {
             return None();
         };
         veccss::LayoutOptions options { .inline_boxes = false, .static_controls = true };
+        const auto measure = [&](veccss::NodeId id, const veccss::TextStyle &style, Scalar width) -> Option<veccss::InlineContent> {
+            if (auto item = placeholders.get(id))
+                return Some(veccss::InlineContent { (*item)->alternate, (*item)->box });
+            if (auto formula = data.formulas.get(id))
+                return Some(measure_formula(formula->get(), document, style, unbounded && (*formula)->display ? 0 : width));
+            return None();
+        };
+        if (!data.formulas.is_empty() || !placeholders.is_empty())
+            options.inline_measure = Some(veccss::LayoutOptions::InlineMeasure::from_ref(measure).as_ref());
         if (!images.is_empty())
             options.image_size = Some(veccss::LayoutOptions::ImageSize::from_ref(lookup).as_ref());
         auto result = veccss::layout(data.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
         if (result.is_err())
             return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
         return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));
+    }
+
+    auto has_replacements() const -> bool { return !source.data_->formulas.is_empty() || !placeholders.is_empty(); }
+
+    auto slot_bounds(const veccss::Layout *layout, usize index) const -> Rect {
+        if (layout)
+            if (auto bounds = layout->bounds(child_nodes[index]))
+                return canvas_rect(*bounds);
+        return {};
+    }
+
+    auto latex(veccss::NodeId id) const -> ref<str> {
+        if (auto formula = source.data_->formulas.get(id))
+            return (*formula)->latex.as_str();
+        return ""_str;
     }
 
     void activate(Serial id) const {
@@ -917,6 +1033,7 @@ struct Segment {
     TextLayout layout;
     Point origin;
     Scalar scale;
+    Replacements replacements;
 };
 
 struct ParagraphCollector {
@@ -933,7 +1050,7 @@ struct Impl<veccss::PaintSink, vui::rich_text_detail::ParagraphCollector> : Impl
             return;
         auto data = rstd::any::downcast_ref<vui::rich_text_detail::Paragraph>(paragraph.data->deref());
         if (data && !(*data)->layout.text()->is_empty())
-            self().segments.push({ (*data)->layout, { point.x, point.y }, paragraph.paint_scale });
+            self().segments.push({ (*data)->layout, { point.x, point.y }, paragraph.paint_scale, (*data)->replacements.clone() });
     }
 };
 }
@@ -1138,10 +1255,48 @@ struct ReadSelection {
             if (auto value = part.layout.text()->get(usize(range.start), usize(range.end))) {
                 if (!result.is_empty())
                     result.push_str("\n"_str);
-                result.push_str(*value);
+                if (!part.replacements) {
+                    result.push_str(*value);
+                    return;
+                }
+                auto start = range.start;
+                for (const auto &item : **part.replacements) {
+                    if (item.range.start < start || item.range.end > range.end)
+                        continue;
+                    result.push_str(part.layout.text()->get(usize(start), usize(item.range.start)).unwrap());
+                    result.push_str(item.text.as_str());
+                    start = item.range.end;
+                }
+                result.push_str(part.layout.text()->get(usize(start), usize(range.end)).unwrap());
             }
         });
         return result;
+    }
+    void open_menu(Point point, Point local, const String &selected, const String &link) const {
+        if (options.on_formula && view.get()) {
+            for (const auto &part : segments) {
+                if (!part.replacements)
+                    continue;
+                const auto x = (local.x - part.origin.x) / part.scale;
+                const auto y = (local.y - part.origin.y) / part.scale;
+                for (const auto &box : part.layout.inline_boxes()) {
+                    const auto &ink = box.ink;
+                    if (x < ink.x || x >= ink.x + ink.width || y < ink.y || y >= ink.y + ink.height)
+                        continue;
+                    const auto &object = part.layout.inline_objects().objects()[usize(box.object)];
+                    for (const auto &item : **part.replacements) {
+                        if (item.range.start != object.range.start)
+                            continue;
+                        auto latex = view->latex(item.id);
+                        if (latex->is_empty())
+                            break;
+                        (*options.on_formula)(point, selected, String::make(latex));
+                        return;
+                    }
+                }
+            }
+        }
+        (*options.on_context)(point, selected, link);
     }
     auto grip(Position endpoint) const -> Option<Point> {
         if (!valid(endpoint))
@@ -1363,7 +1518,7 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         context.retain_focus_on_pointer_press();
         context.prevent_default();
         context.stop_propagation();
-        (*options.on_context)(position, retained ? retained.unwrap() : text(), link);
+        open_menu(position, local, retained ? retained.unwrap() : text(), link);
         return;
     }
     PointerKey key { input.device, input.pointer };
@@ -1433,7 +1588,7 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
                         if (auto url = (*view->placed)->link_at({ local.x, local.y }))
                             link = String::make(*url);
                     }
-                    (*options.on_context)(input.position, text(), link);
+                    open_menu(input.position, context.content_position().unwrap_or(event.local), text(), link);
                 } else if (!dragging && pressed_link && context.hit_within()) {
                     if (auto *visual = context.visual(id); visual && visual->text_link_at(event.local) == pressed_link)
                         (void)context.activate_text_link(*pressed_link);
@@ -1536,11 +1691,13 @@ struct RichTextMeasurement {
     Serial revision {}, fonts {};
     Scalar width {};
     Rc<veccss::Layout> layout;
+    bool overflow {};
 
-    auto resolve(const View &view, UiDocument &document, Scalar requested) -> Result<Rc<veccss::Layout>, UiError> {
-        if (layout.get() && revision == view.revision() && fonts == document.text_fonts_revision() && width == requested)
+    auto resolve(const View &view, UiDocument &document, Scalar requested, bool unbounded) -> Result<Rc<veccss::Layout>, UiError> {
+        if (layout.get() && revision == view.revision() && fonts == document.text_fonts_revision() && width == requested && overflow == unbounded)
             return Ok(layout.clone());
-        layout = rstd_try(view.layout(document, requested));
+        layout = rstd_try(view.layout(document, requested, unbounded));
+        overflow = unbounded;
         revision = view.revision();
         fonts = document.text_fonts_revision();
         width = requested;
@@ -1560,22 +1717,34 @@ struct RichTextLayout {
                 width = viewport->max_width;
         if (!width)
             return Err(UiError::InvalidValue);
-        if (*width == 0)
+        Rc<veccss::Layout> layout;
+        if (*width > 0)
+            layout = rstd_try(measurement.get()->resolve(*view, document, *width, !constraints.max_width));
+        for (usize i {}; i < context.child_count(); ++i) {
+            const auto box = view->slot_bounds(layout.get(), i);
+            rstd_try(context.measure_child(i, { Some(Scalar(box.width)), Some(Scalar(box.height)), box.width, box.height }));
+        }
+        if (!layout.get())
             return Ok(Size {});
-        auto layout = rstd_try(measurement.get()->resolve(*view, document, *width));
         const auto size = layout->size();
-        return Ok(Size { size.width, size.height });
+        return Ok(Size { !constraints.max_width && view->has_replacements() ? layout->scroll_width() : size.width, size.height });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         auto &content = *view.get();
-        if (size.width == 0 || size.height == 0) {
+        Rc<veccss::Layout> layout;
+        if (size.width > 0 && size.height > 0)
+            layout = rstd_try(measurement.get()->resolve(content, document, size.width, measurement->overflow));
+        if (!content.child_nodes.is_empty()) {
+            rstd_try(context.set_clip({ true, { 0, 0, size.width, size.height }, 0 }));
+            for (usize i {}; i < context.child_count(); ++i)
+                rstd_try(context.arrange_child(i, content.slot_bounds(layout.get(), i)));
+        }
+        if (!layout.get()) {
             content.placed = None();
             context.request_paint();
             return context.set_text_link_projection({}, content.revision());
         }
-
-        auto layout = rstd_try(measurement.get()->resolve(content, document, size.width));
 
         TextLinkProjection links;
         if (content.on_link || content.selectable) {
@@ -1695,8 +1864,8 @@ auto RichTextElement::prepare(compose::PrepareContext &context, Option<UiId> pre
     -> compose::ComposeResult<UiNodeRef> {
     const auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
     context.style(node, style);
-    // Resolved image sizes belong to this view and may change independently of the document.
-    auto measurement = view->images.is_empty()
+    // Resolved image and placeholder sizes can change independently of the document.
+    auto measurement = view->images.is_empty() && view->placeholders.is_empty()
                            ? rstd_try(context.runtime<RichTextMeasurement>([]() -> compose::ComposeResult<Rc<RichTextMeasurement>> {
                                  return Ok(rstd::rc::make_rc<RichTextMeasurement>());
                              }))
@@ -1714,8 +1883,9 @@ auto selectable_text(UiTextValue value, const ReadSelectionOptions &options, sou
 auto rich_text(RichTextDocument document, const RichTextOptions &options, source_location source) -> Element {
     using namespace rich_text_detail;
     const bool interactive = options.on_link.is_some();
-    const auto view = rstd::rc::make_rc<View>(rstd::move(document), options);
-    auto result = element(RichTextElement { view.clone() }, {}, source)
+    auto view = rstd::rc::make_rc<View>(rstd::move(document), options);
+    auto children = view.get()->inline_children(options);
+    auto result = element(RichTextElement { view.clone() }, rstd::move(children), source)
                       .behavior(RichTextPaint { view.clone() })
                       .hit_self(interactive || options.selection.is_some());
     if (options.selection)

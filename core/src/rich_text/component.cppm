@@ -96,6 +96,19 @@ struct ReadSelectionOptions {
     rstd::rc::Rc<SelectionRegion> region;
     // The document owns reading order and any blocks outside the mounted viewport.
     compose::OptionalAction<String()> region_text;
+    compose::OptionalAction<void(Point, const String &, const String &)> on_formula;
+};
+
+struct InlineTextPlaceholder {
+    Scalar width, height;
+    // Distance from the top to the text baseline, in the same unit as height.
+    Option<Scalar> baseline;
+    TextInlineUnit unit { TextInlineUnit::Logical };
+};
+
+struct InlineTextContent {
+    InlineTextPlaceholder placeholder;
+    compose::ContentFor<UiTextValue> children;
 };
 
 struct RichTextOptions {
@@ -103,6 +116,9 @@ struct RichTextOptions {
     // Called during composition. Missing images retain their document layout size.
     compose::OptionalAction<RichTextImageResolver::Signature> image;
     Option<ReadSelectionOptions> selection;
+    // Resolve <span data-vui-inline="id">alternate text</span> during composition.
+    // A missing ID keeps the original span. Each match gets its own content scope.
+    compose::OptionalAction<Option<InlineTextContent>(ref<str>)> inline_content;
 };
 
 }

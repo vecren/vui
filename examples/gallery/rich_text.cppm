@@ -40,6 +40,7 @@ constexpr auto gallery_document = R"html(<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML
     </div>
     <h2>Inside a paragraph</h2>
     <p>Text can carry a small image <img src="gallery-swatch" alt="Color swatch" width="32" height="16"> or an <a href="#spacing">inline link</a>. Both follow the line when it wraps. 中文与 English 可以在同一段落中自然换行。</p>
+    <p>Track the <span data-vui-inline="issue">#128</span> discussion or open <span data-vui-inline="issue">#96</span> to compare the previous layout.</p>
     <p class="sample">This paragraph combines UTF-8 text, <strong>bold</strong>, <em>italic</em>, <span style="color: #eec58c; font-size: 19px;">larger type</span> and the entities &copy; and &amp;.</p>
     <p><a href="#spacing">Read more about spacing and paragraph layout</a>.</p>
     <h2>Block spacing</h2>
@@ -111,6 +112,21 @@ auto rich_text_sample() -> cx::Element {
                 if (name == "gallery-swatch"_str)
                     return Some(ImageData(swatch));
                 return None();
+            },
+            .inline_content = [activated](ref<str> id) -> Option<InlineTextContent> {
+                if (id != "issue"_str)
+                    return None();
+                return Some(InlineTextContent {
+                    .placeholder = { .width = 3.6, .height = 1.4, .baseline = Some(1.05), .unit = TextInlineUnit::Em },
+                    .children = [activated](UiTextValue alternate) {
+                        auto content = label(alternate.text(), 13, foreground, true);
+                        return finished_button(rstd::move(content), [activated, alternate] {
+                                   activated.set(String::make(alternate.text())).unwrap();
+                               },
+                                               button_style(true))
+                            .modifier(cx::Modifier {}.width(cx::Fill).height(cx::Fill));
+                    },
+                });
             },
         };
     });

@@ -13,6 +13,7 @@
   - [Async work on the UI thread](guide/async.md)
   - [Debug a window](guide/debugging.md)
   - [Native components in TSX](guide/native-components.md)
+  - [Inline components in rich text](guide/inline-content.md)
 - [Reference](reference/index.md)
   - [图层片元着色器](reference/layer-shaders.md)
   - [vui-mcp](reference/vui-mcp.md)

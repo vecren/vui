@@ -13,6 +13,9 @@ a JSX tree without mounting a window.
 [Native components in TSX](native-components.md) covers binding generation,
 root modifiers and input ownership.
 
+[Inline components in rich text](inline-content.md) shows how to place
+a Compose child inside a paragraph and preserve its text when copying.
+
 ## Async work
 
 [Async work on the UI thread](async.md) covers Compose effects, background
