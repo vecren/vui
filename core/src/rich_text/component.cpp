@@ -955,11 +955,39 @@ struct ReadSelection {
     Vec<Segment> segments;
     const veccss::Layout *projection {};
     Position anchor, cursor, menu;
+    Option<String> whole;
+    Binding region_paint;
+    auto bind_region() -> compose::ComposeResult<empty> {
+        region_paint.disconnect();
+        if (options.region.get() && options.region_text) {
+            auto link = options.region.get()->repaint_.connect(session->document().bindings(), [receiver = weak.clone()] {
+                if (auto node = receiver.upgrade())
+                    node->get()->invalidate();
+            });
+            if (!link)
+                return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(UiError::Limit)));
+            region_paint = link.unwrap();
+        }
+        return Ok(empty {});
+    }
+    auto all_selected() const -> bool {
+        if (!options.region_text || !options.region.get())
+            return false;
+        auto current = options.group->current_.upgrade();
+        return current && (*current)->whole && (*current)->options.region.get() == options.region.get();
+    }
+    void clear_whole() {
+        if (whole) {
+            whole = None();
+            (void)options.region.get()->repaint_.emit();
+        }
+    }
     Option<PointerKey> pointer;
     Point down;
     Serial last {};
     Index clicks {};
-    bool dragging {}, keeping_selection {}, scroll_pending {};
+    bool dragging {}, keeping_selection {}, scroll_pending {}, handles {};
+    compose::EffectLease touch_hold;
     Point drag_position;
     Option<MotionRegistration> scrolling;
     void queue_scroll() {
@@ -1016,19 +1044,31 @@ struct ReadSelection {
     Option<Serial> pending;
     Option<Serial> pressed_link;
 
-    auto active() const -> bool { return anchor != cursor; }
+    auto active() const -> bool { return whole || anchor != cursor; }
     void invalidate() {
         if (session)
             (void)session->document().invalidate_paint(id);
     }
     void reset() {
+        clear_whole();
+        handles = keeping_selection = false;
         anchor = cursor = {};
         pointer = None();
         scrolling = None();
         pressed_link = None();
         invalidate();
     }
+    void release() {
+        auto &current = options.group.get()->current_;
+        if (auto owner = current.upgrade(); owner && owner->get() == this) {
+            current = {};
+            reset();
+        }
+        region_paint.disconnect();
+        pending = None();
+    }
     void claim() {
+        clear_whole();
         auto &current = options.group.get()->current_;
         if (auto old = current.upgrade(); old && old->get() != this)
             old->get()->reset();
@@ -1091,6 +1131,8 @@ struct ReadSelection {
         }
     }
     auto text() const -> String {
+        if (whole)
+            return whole->clone();
         String result;
         visit([&](const Segment &part, TextRange range) {
             if (auto value = part.layout.text()->get(usize(range.start), usize(range.end))) {
@@ -1101,16 +1143,73 @@ struct ReadSelection {
         });
         return result;
     }
-    void paint(Canvas &canvas) {
-        if (!active() || (view.get() && !refresh()))
+    auto grip(Position endpoint) const -> Option<Point> {
+        if (!valid(endpoint))
+            return None();
+        const auto &part = segments[usize(endpoint.segment)];
+        auto caret = part.layout.caret(endpoint.byte);
+        if (!caret)
+            return None();
+        const auto &box = caret->bounds;
+        const auto start = endpoint.before(endpoint == anchor ? cursor : anchor);
+        const auto top = part.origin.y + box.y * part.scale;
+        return Some(Point { part.origin.x + box.x * part.scale, start ? top + 5 : top + box.height * part.scale - 5 });
+    }
+    auto near_grip(Point local, Position endpoint) const -> bool {
+        if (auto point = grip(endpoint)) {
+            const auto dx = point->x - local.x, dy = point->y - local.y;
+            return dx * dx + dy * dy <= 14 * 14;
+        }
+        return false;
+    }
+    void hold(const compose::LongPressEvent &event) {
+        if (pointer || !refresh())
             return;
-        visit([&](const Segment &part, TextRange range) {
+        const auto snapshot = session->input().snapshot();
+        if (!snapshot || !snapshot->get(id))
+            return;
+        auto transform = snapshot->local_to_surface(id);
+        if (!transform || !transform->inverse())
+            return;
+        down = transform->inverse()->map(event.position);
+        auto local = snapshot->get(id)->content_position(down);
+        if (!local)
+            return;
+        auto at = hit(*local);
+        if (!at)
+            return;
+        claim();
+        (void)session->input().request_focus(Some(UiId(id)));
+        pointer = Some(PointerKey(event.pointer));
+        dragging = false;
+        handles = true;
+        menu = *at;
+        pressed_link = None();
+        expand(*at, true);
+    }
+    void paint(Canvas &canvas) {
+        const bool all = all_selected();
+        if ((!active() && !all) || ((view.get() || all) && !refresh()))
+            return;
+        auto highlight = [&](const Segment &part, TextRange range) {
             if (auto boxes = part.layout.range_boxes(range))
                 for (const auto &box : *boxes) {
                     auto r = box.bounds;
                     canvas.rect({ part.origin.x + r.x * part.scale, part.origin.y + r.y * part.scale, r.width * part.scale, r.height * part.scale }, options.highlight, 2);
                 }
-        });
+        };
+        if (all) {
+            for (const auto &part : segments)
+                highlight(part, { 0, Index(part.layout.text()->len().to_primitive()) });
+        } else
+            visit(highlight);
+        if (handles) {
+            auto tint = options.highlight;
+            tint.a = 1;
+            for (const auto end : { anchor, cursor })
+                if (auto point = grip(end))
+                    canvas.rect({ point->x - 5, point->y - 5, 10, 10 }, tint, 5);
+        }
     }
     void expand(Position at, bool word) {
         if (!valid(at))
@@ -1149,6 +1248,18 @@ auto SelectionGroup::selected() const -> bool {
     auto node = current_.upgrade();
     return node && (*node)->active();
 }
+auto SelectionGroup::retain_for_menu(const SelectionRegion &region) -> Option<String> {
+    auto node = current_.upgrade();
+    if (!node || (*node)->options.region.get() != &region || !(*node)->active())
+        return None();
+    auto &owner = *node->get();
+    if (!owner.refresh() || !owner.valid(owner.anchor) || !owner.valid(owner.cursor)) {
+        clear();
+        return None();
+    }
+    owner.keeping_selection = true;
+    return Some(owner.text());
+}
 auto SelectionGroup::select_paragraph() -> bool {
     auto node = current_.upgrade();
     if (!node || !node->get()->refresh())
@@ -1167,10 +1278,32 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         feedback(!input.clipboard_error);
         return;
     }
+    if (input.type == EventType::PointerDown && input.button == PointerButton::Secondary && options.region.get()) {
+        // A release-triggered menu must not lose its selection during the press.
+        auto current = options.group->current_.upgrade();
+        if (current && (*current)->active() && (*current)->options.region.get() == options.region.get())
+            context.retain_focus_on_pointer_press();
+    }
     if (input.type == EventType::FocusGained)
         keeping_selection = false;
     if (input.type == EventType::FocusLost && !keeping_selection)
         reset();
+    if (input.type == EventType::KeyDown && input.key == Key::A && !input.modifiers.alt &&
+        (input.modifiers.control || input.modifiers.meta) && refresh()) {
+        claim();
+        handles = false;
+        if (options.region.get() && options.region_text) {
+            whole = Some((*options.region_text)());
+            (void)options.region.get()->repaint_.emit();
+        }
+        anchor = {};
+        const auto last = segments.len() - usize(1);
+        cursor = { Index(last.to_primitive()), Index(segments[last].layout.text()->len().to_primitive()) };
+        invalidate();
+        context.prevent_default();
+        context.stop_propagation();
+        return;
+    }
     if (input.type == EventType::KeyDown && active() && (input.key == Key::C || input.key == Key::Escape)) {
         if (input.key == Key::Escape)
             reset();
@@ -1199,7 +1332,7 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
                 position = request->window_position(local);
             }
         }
-        auto at = request->keyboard ? Some(Position(cursor)) : hit(local, true);
+        auto at = request->keyboard ? Some(Position(cursor)) : hit(local, !options.region.get());
         String link;
         if (view.get() && view->placed) {
             if (request->keyboard) {
@@ -1217,21 +1350,40 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         }
         if (!at && link.is_empty())
             return;
-        claim();
-        menu = at.unwrap_or(Position {});
-        if (!request->keyboard && (menu.before(anchor) == menu.before(cursor)))
-            reset();
-        keeping_selection = true;
-        if (!request->keyboard)
-            (void)context.focus();
+        auto retained = options.region.get() ? options.group.get()->retain_for_menu(*options.region) : None<String>();
+        if (!retained) {
+            claim();
+            menu = at.unwrap_or(Position {});
+            if (!request->keyboard && (menu.before(anchor) == menu.before(cursor)))
+                reset();
+            keeping_selection = true;
+            if (!request->keyboard)
+                (void)context.focus();
+        }
         context.retain_focus_on_pointer_press();
         context.prevent_default();
         context.stop_propagation();
-        (*options.on_context)(position, text(), link);
+        (*options.on_context)(position, retained ? retained.unwrap() : text(), link);
         return;
     }
     PointerKey key { input.device, input.pointer };
-    if (input.type == EventType::PointerDown && input.button == PointerButton::Primary && input.pointer_kind == PointerKind::Mouse) {
+    if (input.type == EventType::PointerDown && input.pointer_kind == PointerKind::Touch && handles && active()) {
+        auto local = context.content_position().unwrap_or(event.local);
+        const bool first = near_grip(local, anchor);
+        if (!first && !near_grip(local, cursor)) {
+            reset();
+            return;
+        }
+        if (pointer || context.capture_pointer(PointerCaptureMode::Exclusive).is_err())
+            return;
+        if (first)
+            rstd::swap(anchor, cursor);
+        pointer = Some(key);
+        down = event.local;
+        dragging = false;
+        (void)context.focus();
+    } else if (input.type == EventType::PointerDown && input.button == PointerButton::Primary && input.pointer_kind == PointerKind::Mouse) {
+        handles = false;
         if (!refresh())
             return;
         auto at = hit(context.content_position().unwrap_or(event.local));
@@ -1273,7 +1425,16 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
                 pointer = None();
                 scrolling = None();
                 (void)context.release_pointer();
-                if (!dragging && pressed_link && context.hit_within()) {
+                if (handles && options.on_context) {
+                    keeping_selection = true;
+                    String link;
+                    if (!dragging && view.get() && view->placed) {
+                        const auto local = context.content_position().unwrap_or(event.local);
+                        if (auto url = (*view->placed)->link_at({ local.x, local.y }))
+                            link = String::make(*url);
+                    }
+                    (*options.on_context)(input.position, text(), link);
+                } else if (!dragging && pressed_link && context.hit_within()) {
                     if (auto *visual = context.visual(id); visual && visual->text_link_at(event.local) == pressed_link)
                         (void)context.activate_text_link(*pressed_link);
                 }
@@ -1311,9 +1472,27 @@ auto ReadSelection::attach(compose::BehaviorContext &context, rstd::rc::Weak<Rea
     weak = receiver.clone();
     id = context.target();
     session = &context.session();
+    if (auto bind = bind_region(); !bind)
+        return Err(bind.unwrap_err());
+    if (options.region.get() && options.on_context) {
+        auto hold = compose::bind_touch_hold(context, [receiver](const compose::LongPressEvent &event) {
+            if (auto node = receiver.upgrade(); node && (*node)->options.region.get() && (*node)->options.on_context)
+                node->get()->hold(event);
+        });
+        if (!hold)
+            return Err(hold.unwrap_err());
+        touch_hold = hold.unwrap();
+    }
+    auto detach = [receiver] {
+        if (auto node = receiver.upgrade()) {
+            node->get()->touch_hold.close();
+            node->get()->release();
+            node->get()->session = nullptr;
+        }
+    };
     if (view.get()) {
         view.get()->selection = receiver.clone();
-        return Ok(compose::EffectLease {});
+        return Ok(compose::EffectLease(detach));
     }
     auto binding = context.document().bind_paint(id, receiver.clone());
     if (!binding)
@@ -1324,9 +1503,10 @@ auto ReadSelection::attach(compose::BehaviorContext &context, rstd::rc::Weak<Rea
     });
     if (!layout)
         return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(layout.unwrap_err())));
-    return Ok(compose::EffectLease([a = binding.unwrap(), b = layout.unwrap()]() mutable {
+    return Ok(compose::EffectLease([a = binding.unwrap(), b = layout.unwrap(), detach]() mutable {
         a.disconnect();
         b.disconnect();
+        detach();
     }));
 }
 struct SelectionBehavior {
@@ -1335,7 +1515,15 @@ struct SelectionBehavior {
     Rc<View> view;
     auto create() const -> compose::ComposeResult<Node> { return Ok(Node { options, view.clone() }); }
     auto update(Node &node, compose::BehaviorContext &) const -> compose::ComposeResult<empty> {
+        const bool changed = node.options.group.get() != options.group.get() ||
+                             node.options.region.get() != options.region.get();
+        const bool rebind = changed || bool(node.options.region_text) != bool(options.region_text);
+        if (changed)
+            node.release();
         node.options = options;
+        if (rebind && node.session)
+            if (auto bind = node.bind_region(); !bind)
+                return Err(bind.unwrap_err());
         node.view = view.clone();
         node.projection = nullptr;
         if (view.get())

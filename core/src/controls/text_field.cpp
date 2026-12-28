@@ -566,6 +566,8 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
         (edit_options.single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError { .ui = Some(UiError::InvalidValue) });
     const bool secure_changed = options_.secure != options.secure;
+    if (secure_changed || options_.read_only != options.read_only || !edit_.same_instance(edit))
+        menu_ = {};
     const bool obfuscation_changed =
         obscured() != (options.secure && options.obfuscation == TextObfuscationMode::Hidden);
     const bool label_changed = semantic_label_ != semantic_label;
@@ -732,7 +734,7 @@ auto TextFieldState::paint(PaintContext &context) -> Result<empty, UiError> {
     auto &canvas = context.canvas();
     canvas.save();
     canvas.clip(Shape::rectangle(content_clip_));
-    if (focused_)
+    if (focused_ || menu_.get())
         for (const auto &box : selection_)
             canvas.rect({ origin_.x + box.bounds.x, origin_.y + box.bounds.y, box.bounds.width, box.bounds.height },
                         selection_color_);
@@ -748,6 +750,126 @@ auto TextFieldState::paint(PaintContext &context) -> Result<empty, UiError> {
     return Ok(empty {});
 }
 
+auto TextFieldMenu::choose(TextFieldCommand command) const -> bool {
+    auto pending = pending_.upgrade();
+    if (!pending || (*pending)->command)
+        return false;
+    switch (command) {
+    case TextFieldCommand::Cut:
+    case TextFieldCommand::Copy:
+        return false;
+    case TextFieldCommand::DeleteSelection:
+        if (!copy_text.get() || !paste)
+            return false;
+        break;
+    case TextFieldCommand::Paste:
+        if (!paste)
+            return false;
+        break;
+    case TextFieldCommand::SelectAll:
+        if (!select_all)
+            return false;
+        break;
+    }
+    pending->get()->command = Some(command);
+    return true;
+}
+
+auto TextFieldState::open_menu(EventContext &context, const ContextMenuRequest &request, bool select_word) -> Option<TextFieldMenu> {
+    auto value = edit_.state();
+    if (!value || value->composing || (pointer_ && !select_word))
+        return None();
+    if (!focused_ && context.focus().is_err())
+        return None();
+    if (select_word && !options_.secure) {
+        if (auto at = hit(context.content_position().unwrap_or(request.local)))
+            if (auto word = value->text.word_at(*at))
+                accept(edit_.select({ word->range.start, word->range.end }));
+    } else if (!focused_ && options_.select_all_on_focus)
+        accept(edit_.select_all());
+    else if (!request.keyboard && (!focused_ || value->selected_text()->is_empty())) {
+        if (auto at = hit(context.content_position().unwrap_or(request.local)))
+            accept(edit_.select({ *at, *at }));
+    }
+    auto current = state::read(edit_.value());
+    if (!current)
+        return None();
+    menu_ = rstd::rc::make_rc<TextFieldMenu::Request>(TextFieldMenu::Request { current->version(), {}, !focused_ });
+    TextFieldMenu menu;
+    menu.pending_ = menu_.downgrade();
+    menu.position = request.keyboard ? request.window_position({ caret_.x, caret_.y + caret_.height }) : request.position;
+    if (!options_.secure && !current->value().selected_text()->is_empty())
+        menu.copy_text = rstd::rc::make_rc<String>(String::make(current->value().selected_text()));
+    menu.paste = !options_.read_only;
+    menu.select_all = !current->value().text.text()->is_empty();
+    context.retain_focus_on_pointer_press();
+    consume(context);
+    return Some(rstd::move(menu));
+}
+
+void TextFieldState::run_command(EventContext &context, TextFieldCommand command, const TextEditState &value) {
+    if (options_.read_only && (command == TextFieldCommand::Cut || command == TextFieldCommand::Paste))
+        return;
+    bool changed {};
+    if (command == TextFieldCommand::DeleteSelection) {
+        if (options_.secure || options_.read_only || value.selected_text()->is_empty())
+            return;
+        changed = accept(edit_.insert(""_str));
+    } else if (command == TextFieldCommand::Copy || command == TextFieldCommand::Cut) {
+        if (!options_.secure && !value.selected_text()->is_empty()) {
+            write_request_ = None();
+            write_version_ = None();
+            auto version = state::read(edit_.value());
+            if (version.is_err()) {
+                error_ = Some(TextFieldError { .edit = Some(TextEditError { .state = Some(version.unwrap_err()) }) });
+                return;
+            }
+            auto request = context.request_clipboard_write(value.selected_text());
+            if (request.is_ok()) {
+                write_request_ = Some(request.unwrap());
+                write_version_ = Some(version->version());
+                write_cut_ = command == TextFieldCommand::Cut;
+            } else if (request.unwrap_err() == ClipboardError::Unsupported) {
+                auto result = context.write_clipboard(value.selected_text());
+                if (result.is_err())
+                    error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
+                else if (command == TextFieldCommand::Cut)
+                    changed = accept(edit_.insert(""_str));
+                else
+                    error_ = None();
+            } else
+                error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
+        }
+    } else if (command == TextFieldCommand::Paste) {
+        paste_request_ = None();
+        paste_version_ = None();
+        auto version = state::read(edit_.value());
+        if (version.is_err()) {
+            error_ = Some(TextFieldError { .edit = Some(TextEditError { .state = Some(version.unwrap_err()) }) });
+            return;
+        }
+        const bool images = options_.accept_images && !options_.secure && !value.composing;
+        auto request = context.request_clipboard(images ? ClipboardRead::ImageOrText : ClipboardRead::Text);
+        if (request.is_ok()) {
+            paste_request_ = Some(request.unwrap());
+            paste_version_ = Some(version->version());
+        } else if (request.unwrap_err() == ClipboardError::Unsupported) {
+            auto result = context.read_clipboard();
+            if (result.is_err())
+                error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
+            else
+                changed = accept(edit_.insert(result->as_str()));
+        } else
+            error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
+    } else if (command == TextFieldCommand::SelectAll)
+        changed = accept(edit_.select_all());
+    if (changed) {
+        reset_native(context, value.composing);
+        reset_blink();
+        notify_edited(context, value.text);
+    }
+}
+
 void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     const auto &input = event.input;
     if (input.type == EventType::Wheel) {
@@ -758,7 +880,18 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         focused_ = input.type == EventType::FocusGained;
         if (focused_) {
             original_ = Some(edit_.state().unwrap().text);
-            if (options_.select_all_on_focus)
+            if (menu_.get()) {
+                if (menu_->opening)
+                    menu_.get()->opening = false;
+                else {
+                    auto pending = rstd::move(menu_);
+                    if (pending->command && session_->input().focus_state(id_).origin == FocusOrigin::Restored) {
+                        auto current = state::read(edit_.value());
+                        if (current && current->version() == pending->version)
+                            run_command(context, *pending->command, current->value());
+                    }
+                }
+            } else if (options_.select_all_on_focus)
                 accept(edit_.select_all());
         } else {
             accept(edit_.cancel_composition());
@@ -974,55 +1107,15 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         }
     }
     bool changed {};
-    if (command && (input.key == Key::C || input.key == Key::X)) {
-        if (!options_.secure && !value.selected_text()->is_empty()) {
-            write_request_ = None();
-            write_version_ = None();
-            auto version = state::read(edit_.value());
-            if (version.is_err()) {
-                error_ = Some(TextFieldError { .edit = Some(TextEditError { .state = Some(version.unwrap_err()) }) });
-                return;
-            }
-            auto request = context.request_clipboard_write(value.selected_text());
-            if (request.is_ok()) {
-                write_request_ = Some(request.unwrap());
-                write_version_ = Some(version->version());
-                write_cut_ = input.key == Key::X;
-            } else if (request.unwrap_err() == ClipboardError::Unsupported) {
-                auto result = context.write_clipboard(value.selected_text());
-                if (result.is_err())
-                    error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
-                else if (input.key == Key::X)
-                    changed = accept(edit_.insert(""_str));
-                else
-                    error_ = None();
-            } else
-                error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
-        }
-    } else if (command && input.key == Key::V) {
-        paste_request_ = None();
-        paste_version_ = None();
-        auto version = state::read(edit_.value());
-        if (version.is_err()) {
-            error_ = Some(TextFieldError { .edit = Some(TextEditError { .state = Some(version.unwrap_err()) }) });
-            return;
-        }
-        const bool images = options_.accept_images && !options_.secure && !value.composing;
-        auto request = context.request_clipboard(images ? ClipboardRead::ImageOrText : ClipboardRead::Text);
-        if (request.is_ok()) {
-            paste_request_ = Some(request.unwrap());
-            paste_version_ = Some(version->version());
-        } else if (request.unwrap_err() == ClipboardError::Unsupported) {
-            auto result = context.read_clipboard();
-            if (result.is_err())
-                error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
-            else
-                changed = accept(edit_.insert(result->as_str()));
-        } else
-            error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
-    } else if (command && input.key == Key::A)
-        changed = accept(edit_.select_all());
-    else if (command && input.key == Key::Z)
+    if (command && (input.key == Key::C || input.key == Key::X || input.key == Key::V || input.key == Key::A)) {
+        const auto action = input.key == Key::C ? TextFieldCommand::Copy : input.key == Key::X ? TextFieldCommand::Cut
+                                                                       : input.key == Key::V   ? TextFieldCommand::Paste
+                                                                                               : TextFieldCommand::SelectAll;
+        run_command(context, action, value);
+        consume(context);
+        return;
+    }
+    if (command && input.key == Key::Z)
         changed = accept(input.modifiers.shift ? edit_.redo() : edit_.undo());
     else if (command && input.key == Key::Y)
         changed = accept(edit_.redo());

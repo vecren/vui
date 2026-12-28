@@ -65,6 +65,30 @@ class TextFieldLines {
         : layout_(Some(TextLayout(layout))), lines(layout_->lines().subslice(begin, count)),
           first(Index(begin.to_primitive())), origin_y(y) {}
 };
+enum class TextFieldCommand { Cut,
+                              Copy,
+                              Paste,
+                              SelectAll,
+                              DeleteSelection };
+
+class TextFieldMenu {
+    struct Request {
+        state::Version version;
+        Option<TextFieldCommand> command;
+        bool opening;
+    };
+    rstd::rc::Weak<Request> pending_;
+    friend class TextFieldState;
+
+  public:
+    Point position;
+    // The menu button owns the clipboard activation. Commit deletion only after a successful write.
+    Rc<String> copy_text;
+    bool paste {}, select_all {};
+    // Choose once, then dismiss the modal menu. The field runs the command on focus restoration.
+    auto choose(TextFieldCommand command) const -> bool;
+};
+
 class TextFieldState {
     struct Blink {
         UiSession &session;
@@ -120,6 +144,8 @@ class TextFieldState {
     Option<Serial> write_request_;
     Option<state::Version> write_version_;
     bool write_cut_ {};
+    Rc<TextFieldMenu::Request> menu_;
+    void run_command(EventContext &context, TextFieldCommand command, const TextEditState &value);
     Option<TextFieldError> error_;
     Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_, edited_;
     Signal<void(EventContext &, const ClipboardImage &)> image_pasted_;
@@ -173,6 +199,7 @@ class TextFieldState {
           alignment_(appearance.format.alignment), options_(options),
           line_height_(appearance.format.line_height.unwrap_or(appearance.format.size)), label_(label),
           placeholder_(placeholder), semantic_label_(String::make(semantic_label)) {}
+    auto open_menu(EventContext &context, const ContextMenuRequest &request, bool select_word = false) -> Option<TextFieldMenu>;
     auto model() -> TextEdit & { return edit_; }
     auto last_error() const -> Option<TextFieldError> { return error_; }
     auto visible_lines() const -> TextFieldLines;

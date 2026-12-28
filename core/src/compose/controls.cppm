@@ -95,6 +95,8 @@ auto pressable(Element content,
     options.appearance = ButtonAppearance::Custom;
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);
 }
+using TextFieldMenuAction = Action<void(const TextFieldMenu &)>;
+auto on_text_field_menu(Element field, TextFieldMenuAction requested) -> Element;
 using TextFieldSubmitAction = Action<void(const TextEditState &)>;
 using TextFieldImageAction = Action<void(const ClipboardImage &)>;
 using TextFieldEditedAction = Action<void(const TextEditState &)>;

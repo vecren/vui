@@ -69,6 +69,12 @@ namespace rich_text_detail {
 struct ReadSelection;
 }
 
+// Share a region between nodes whose context menus should keep the same selection.
+class SelectionRegion {
+    friend struct rich_text_detail::ReadSelection;
+    Signal<void()> repaint_;
+};
+
 // Share one group between independently selectable regions in a window.
 class SelectionGroup {
     rstd::rc::Weak<rich_text_detail::ReadSelection> current_;
@@ -78,6 +84,7 @@ class SelectionGroup {
     void clear();
     auto select_paragraph() -> bool;
     auto selected() const -> bool;
+    auto retain_for_menu(const SelectionRegion &region) -> Option<String>;
 };
 
 struct ReadSelectionOptions {
@@ -85,6 +92,10 @@ struct ReadSelectionOptions {
     Color highlight;
     compose::OptionalAction<void(Point, const String &, const String &)> on_context;
     compose::OptionalAction<void(bool)> on_copy;
+    // Without a region the pointer must hit selected text.
+    rstd::rc::Rc<SelectionRegion> region;
+    // The document owns reading order and any blocks outside the mounted viewport.
+    compose::OptionalAction<String()> region_text;
 };
 
 struct RichTextOptions {

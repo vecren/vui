@@ -3,12 +3,63 @@ import :inputs;
 import :controls;
 import :focus;
 import :lifecycle;
+import :long_press;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
+struct EditMenuNode {
+    TextFieldMenuAction requested;
+    Option<PointerKey> held;
+    auto attach(BehaviorContext &context, rstd::rc::Weak<EditMenuNode> receiver) -> ComposeResult<EffectLease> {
+        return bind_touch_hold(context, [receiver](const LongPressEvent &event) {
+            if (auto node = receiver.upgrade())
+                node->get()->held = Some(PointerKey(event.pointer));
+        });
+    }
+    void handle(EventContext &context, const RoutedEvent &event) {
+        if (event.phase != RoutePhase::Target)
+            return;
+        const auto &input = event.input;
+        auto request = context.context_menu_request();
+        const bool hold = held == Some(PointerKey { input.device, input.pointer });
+        if (hold && (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost))
+            held = None();
+        if (hold && input.type == EventType::PointerUp) {
+            held = None();
+            request = Some(ContextMenuRequest { input.position, event.local });
+        }
+        if (!request)
+            return;
+        if (auto *field = context.document().state<TextFieldState>(event.current))
+            if (auto menu = field->open_menu(context, *request, hold))
+                requested(*menu);
+    }
+};
+}
+}
+
+namespace rstd {
+template <>
+struct Impl<vui::Behavior, vui::compose::EditMenuNode> : ImplBase<vui::compose::EditMenuNode> {
+    void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
+};
+}
+
+namespace vui::compose {
+namespace {
+struct EditMenuBehavior {
+    using Node = EditMenuNode;
+    TextFieldMenuAction requested;
+    auto create() const -> ComposeResult<Node> { return Ok(Node { requested }); }
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
+        node.requested = requested;
+        return Ok(empty {});
+    }
+};
+
 struct TextFieldActions {
     OptionalAction<TextFieldSubmitAction::Signature> submitted;
     OptionalAction<TextFieldEditedAction::Signature> edited;
@@ -319,6 +370,10 @@ void ButtonClickSlot::invoke(EventContext &event, const ClickEvent &click) {
             error.source = source;
         owner->get()->report(rstd::move(error), Some(Serial(revision)));
     }
+}
+
+auto on_text_field_menu(Element field, TextFieldMenuAction requested) -> Element {
+    return rstd::move(field).behavior(EditMenuBehavior { rstd::move(requested) });
 }
 
 auto BasicTextFieldOptions::with_input(TextFieldInputOptions input) && -> BasicTextFieldOptions {

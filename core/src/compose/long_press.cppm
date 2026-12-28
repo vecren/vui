@@ -1,5 +1,7 @@
 export module vui.compose:long_press;
 import :element;
+import :modifier.node;
+import :types;
 import :callables;
 using namespace rstd::prelude;
 
@@ -25,6 +27,8 @@ struct LongPressOptions {
     friend auto operator==(const LongPressOptions &, const LongPressOptions &) -> bool = default;
 };
 using LongPressAction = Action<void(const LongPressEvent &)>;
+// Recognize a stationary touch on the target, yielding to scrolling until the timeout.
+auto bind_touch_hold(BehaviorContext &context, LongPressAction action) -> ComposeResult<EffectLease>;
 // Attaches to a button or pressable. A recognized hold consumes its pointer click.
 auto on_long_press(Element button, LongPressAction action, LongPressOptions options = {}) -> Element;
 template <class F>

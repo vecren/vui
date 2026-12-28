@@ -7,7 +7,7 @@ using rstd::rc::Weak;
 
 namespace vui::compose {
 namespace {
-struct ButtonLongPress {
+struct LongPressRecognizer {
     struct Press {
         LongPressEvent event;
         SequenceId sequence {};
@@ -17,16 +17,17 @@ struct ButtonLongPress {
 
     LongPressAction action;
     LongPressOptions options;
+    bool touch_only {};
     UiSession *session {};
     UiId target;
-    Weak<ButtonLongPress> receiver;
+    Weak<LongPressRecognizer> receiver;
     ParticipantRegistration participant;
     MotionRegistration timer;
     Binding keyboard, semantics;
     Option<Press> press;
     Serial ticket {};
 
-    auto attach(BehaviorContext &context, Weak<ButtonLongPress> weak) -> ComposeResult<EffectLease>;
+    auto attach(BehaviorContext &context, Weak<LongPressRecognizer> weak) -> ComposeResult<EffectLease>;
 
     auto matches(PointerKey pointer, SequenceId sequence) const -> bool {
         return press && press->event.source == LongPressSource::Pointer && press->event.pointer == pointer &&
@@ -57,6 +58,8 @@ struct ButtonLongPress {
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision {
         const auto &input = packet.input;
         const auto pointer = context.pointer();
+        if (touch_only && (input.pointer_kind != PointerKind::Touch || packet.target != target))
+            return InputDecision::reject();
         const bool primary = input.pointer_kind == PointerKind::Touch || input.button == PointerButton::Primary;
         if (input.type == EventType::PointerDown) {
             if (matches(pointer, input.sequence))
@@ -122,7 +125,7 @@ struct ButtonLongPress {
         }
         const auto pointer = event.pointer;
         auto &input = session->input();
-        if (!button || !button->pointer_activation_pending(pointer) || !input.pointer_available(target) ||
+        if ((!touch_only && (!button || !button->pointer_activation_pending(pointer))) || !input.pointer_available(target) ||
             !input.arena().can_capture(pointer))
             return false;
         bool active {};
@@ -135,8 +138,9 @@ struct ButtonLongPress {
             input.transfer_input(participant.id, slice<PointerKey>::from_raw_parts(&pointer, usize(1))).is_err())
             return false;
         if (input.captured(pointer.pointer, pointer.device) == Some(UiId(target))) {
-            if (auto *button = session->document().state<ButtonState>(target))
-                button->suppress_pointer_click(pointer);
+            if (!touch_only)
+                if (auto *current = session->document().state<ButtonState>(target))
+                    current->suppress_pointer_click(pointer);
             if (participant.binding.alive()) {
                 action(event);
                 if (options.haptic_feedback_enabled)
@@ -172,14 +176,14 @@ struct ButtonLongPress {
 
 namespace rstd {
 template <>
-struct Impl<vui::InputParticipant, vui::compose::ButtonLongPress> : ImplBase<vui::compose::ButtonLongPress> {
+struct Impl<vui::InputParticipant, vui::compose::LongPressRecognizer> : ImplBase<vui::compose::LongPressRecognizer> {
     auto observe(vui::InputContext &context, const vui::InputPacket &packet) -> vui::InputDecision {
         return self().observe(context, packet);
     }
     void cancel(vui::InputContext &context, vui::CancelReason reason) { self().cancel(context, reason); }
 };
 template <>
-struct Impl<vui::MotionDriver, vui::compose::ButtonLongPress> : ImplBase<vui::compose::ButtonLongPress> {
+struct Impl<vui::MotionDriver, vui::compose::LongPressRecognizer> : ImplBase<vui::compose::LongPressRecognizer> {
     auto sample(vui::MotionContext &context, vui::FrameTiming timing) -> Result<vui::MotionStatus, vui::MotionError> {
         return self().sample(context, timing);
     }
@@ -188,10 +192,10 @@ struct Impl<vui::MotionDriver, vui::compose::ButtonLongPress> : ImplBase<vui::co
 
 namespace vui::compose {
 namespace {
-auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> weak) -> ComposeResult<EffectLease> {
+auto LongPressRecognizer::attach(BehaviorContext &context, Weak<LongPressRecognizer> weak) -> ComposeResult<EffectLease> {
     auto &document = context.document();
     auto *button = document.state<ButtonState>(context.target());
-    if (!button)
+    if (!touch_only && !button)
         return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidValue)));
     auto &session = context.session();
     auto registered_participant = session.input().arena().bind(context.target(), weak.clone());
@@ -208,6 +212,17 @@ auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> wea
                                                          : UiError::Cancelled;
         return Err(ComposeError(ComposeStage::Effect, Some(UiError(cause))));
     }
+    this->session = &session;
+    target = context.target();
+    receiver = weak.clone();
+    participant = registered_participant.unwrap();
+    timer = registered_timer.unwrap();
+    if (touch_only) {
+        return Ok(EffectLease([participant = participant.binding.guard(), timer = timer.binding.guard()] {
+            participant.disconnect();
+            timer.disconnect();
+        }));
+    }
     auto keyboard_binding = button->on_interaction(document.bindings(),
                                                    [weak = weak.clone()](UiDocument &, const ButtonInteraction &event) {
                                                        if (auto state = weak.upgrade())
@@ -219,7 +234,7 @@ auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> wea
         context.target(),
         EventType::SemanticAction,
         weak.clone(),
-        [](ButtonLongPress &state, EventContext &context, const RoutedEvent &event) {
+        [](LongPressRecognizer &state, EventContext &context, const RoutedEvent &event) {
             state.on_semantics(context, event);
         });
     if (semantics_binding.is_err()) {
@@ -231,11 +246,6 @@ auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> wea
     auto described = session.semantics().set_long_press(context.target(), semantic_binding.guard(), button->activation_enabled());
     if (described.is_err())
         return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-    this->session = &session;
-    target = context.target();
-    receiver = rstd::move(weak);
-    participant = registered_participant.unwrap();
-    timer = registered_timer.unwrap();
     keyboard = keyboard_binding.unwrap();
     semantics = rstd::move(semantic_binding);
     return Ok(EffectLease([participant = participant.binding.guard(), timer = timer.binding.guard(), keyboard = keyboard.guard(), semantics = semantics.guard()] {
@@ -247,7 +257,7 @@ auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> wea
 }
 
 struct LongPressBehavior {
-    using Node = ButtonLongPress;
+    using Node = LongPressRecognizer;
     LongPressAction action;
     LongPressOptions options;
 
@@ -272,6 +282,16 @@ struct LongPressBehavior {
     }
 };
 } // namespace
+
+auto bind_touch_hold(BehaviorContext &context, LongPressAction action) -> ComposeResult<EffectLease> {
+    auto hold = rstd::rc::make_rc<LongPressRecognizer>(LongPressRecognizer { rstd::move(action), {}, true });
+    auto lease = hold.get()->attach(context, hold.downgrade());
+    if (!lease)
+        return Err(lease.unwrap_err());
+    return Ok(EffectLease([hold, lease = lease.unwrap()]() mutable {
+        lease.close();
+    }));
+}
 
 auto on_long_press(Element button, LongPressAction action, LongPressOptions options) -> Element {
     return rstd::move(button).behavior(LongPressBehavior { rstd::move(action), options });

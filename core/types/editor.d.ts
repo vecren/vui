@@ -27,7 +27,20 @@ declare module "vui" {
   /** Keep the returned state in remember or in the owner of the draft. */
   export function createTextFieldState(initial?: string, options?: TextFieldStateOptions): TextFieldState
 
+  /** Choose one available command before closing the modal menu. */
+  export interface TextFieldMenu {
+    readonly x: number
+    readonly y: number
+    /** Use with a clipboard button. Absent for secure fields and empty selections. */
+    readonly copyText?: string
+    /** Call only from a successful clipboard write receipt. */
+    readonly cutAfterCopy?: () => boolean
+    readonly paste?: () => boolean
+    readonly selectAll?: () => boolean
+  }
+
   export interface TextFieldInputProps extends InputProps {
+    onEditMenu?: (menu: TextFieldMenu) => void
     state: TextFieldState
     placeholder?: string
     label?: string

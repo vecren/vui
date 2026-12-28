@@ -3,5 +3,5 @@ constexpr std::string_view root_fields[] {
     "captureCursor", "cursor", "dragData", "modifier", "nodeRef", "onContextMenu", "onDragCancel", "onDragEnd", "onDragEnter", "onDragLeave", "onDragMove", "onDragOver", "onDragStart", "onDrop", "onFocusChange", "onHoverChange", "onKeyDown", "onKeyUp"
 };
 constexpr std::string_view editor_fields[] {
-    "blurOnSubmit", "label", "maxLines", "minLines", "onChange", "onFocusChange", "onKeyDown", "onKeyUp", "onSubmit", "placeholder", "propagateEscape", "readOnly", "revealPassword", "selectAllOnFocus", "state"
+    "blurOnSubmit", "label", "maxLines", "minLines", "onChange", "onEditMenu", "onFocusChange", "onKeyDown", "onKeyUp", "onSubmit", "placeholder", "propagateEscape", "readOnly", "revealPassword", "selectAllOnFocus", "state"
 };

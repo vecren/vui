@@ -3,7 +3,7 @@ constexpr ref<str> root_fields[] {
     "captureCursor"_str, "cursor"_str, "dragData"_str, "modifier"_str, "nodeRef"_str, "onContextMenu"_str, "onDragCancel"_str, "onDragEnd"_str, "onDragEnter"_str, "onDragLeave"_str, "onDragMove"_str, "onDragOver"_str, "onDragStart"_str, "onDrop"_str, "onFocusChange"_str, "onHoverChange"_str, "onKeyDown"_str, "onKeyUp"_str
 };
 constexpr ref<str> editor_fields[] {
-    "blurOnSubmit"_str, "label"_str, "maxLines"_str, "minLines"_str, "onChange"_str, "onFocusChange"_str, "onKeyDown"_str, "onKeyUp"_str, "onSubmit"_str, "placeholder"_str, "propagateEscape"_str, "readOnly"_str, "revealPassword"_str, "selectAllOnFocus"_str, "state"_str
+    "blurOnSubmit"_str, "label"_str, "maxLines"_str, "minLines"_str, "onChange"_str, "onEditMenu"_str, "onFocusChange"_str, "onKeyDown"_str, "onKeyUp"_str, "onSubmit"_str, "placeholder"_str, "propagateEscape"_str, "readOnly"_str, "revealPassword"_str, "selectAllOnFocus"_str, "state"_str
 };
 
 void axis(const Props &props) {

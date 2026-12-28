@@ -213,6 +213,33 @@ auto NativeProps::basic_text_field(compose::CompositionContext &scope, compose::
     }
                        .with_input(field.input);
     auto element = cx::basic_text_field(field.state.model, rstd::move(options));
+    if (has("onEditMenu"_str)) {
+        auto show = detail::Callback(props, "onEditMenu"_str, scope);
+        element = cx::on_text_field_menu(rstd::move(element), [show](const TextFieldMenu &menu) {
+            show.invoke([&](detail::Engine &vm) {
+                return detail::frozen_record(vm, [&](auto define) {
+                    define("x"_str, vecjs::Value::number(menu.position.x));
+                    define("y"_str, vecjs::Value::number(menu.position.y));
+                    auto action = [&](ref<str> name, TextFieldCommand command) {
+                        auto fn = detail::host(vm, name, 0, [menu, command](detail::Engine &, slice<vecjs::Value>) {
+                            detail::require_action();
+                            return vecjs::Value::boolean(menu.choose(command));
+                        });
+                        define(name, fn.get());
+                    };
+                    if (menu.copy_text.get()) {
+                        define("copyText"_str, vecjs::text(vm.realm, menu.copy_text->as_str()));
+                        if (menu.paste)
+                            action("cutAfterCopy"_str, TextFieldCommand::DeleteSelection);
+                    }
+                    if (menu.paste)
+                        action("paste"_str, TextFieldCommand::Paste);
+                    if (menu.select_all)
+                        action("selectAll"_str, TextFieldCommand::SelectAll);
+                });
+            });
+        });
+    }
     return cx::focus_requester(rstd::move(element), field.state.focus).modifier(field.editor_modifier);
 }
 }
