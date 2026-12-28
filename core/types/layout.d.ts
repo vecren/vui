@@ -45,6 +45,13 @@ declare module "vui" {
     { matchParent: true, align?: never } | { matchParent?: false, align?: StackAlignment }
   )): Element
 
+  /** Numbers are fixed. Flexible columns grow from min by weight (default 1), up to max.
+   * Optional columns collapse in ascending collapse order before required flexible columns
+   * shrink below their minima. Fixed widths and gaps between visible columns are preserved. */
+  export type ColumnSize = number | { min: number; max?: number; weight?: number; collapse?: number }
+  /** Calculate once per table width. Omit cells with null widths from each Row. */
+  export function columnWidths(available: number, columns: readonly ColumnSize[], gap?: number): (number | null)[]
+
   export interface LayoutConstraints {
     readonly minWidth: number
     readonly minHeight: number
