@@ -195,6 +195,9 @@ class FramePlanner : private vecdraw::FrameBuilder {
                           FrameContentCapture capture = FrameContentCapture::None);
     explicit FramePlanner(Index depth_limit, bool retain_local_subtrees = false,
                           FrameContentCapture capture = FrameContentCapture::None);
+    FramePlanner(FramePlanner &&) = default;
+    auto operator=(FramePlanner &&) -> FramePlanner & = default;
+    ~FramePlanner();
     void enable_timings() { measure_ = true; }
     void clear_retained();
     auto build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy = {},

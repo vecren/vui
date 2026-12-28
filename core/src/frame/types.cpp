@@ -24,6 +24,8 @@ FramePlanner::FramePlanner(Index depth_limit, bool retain_local_subtrees,
                            FrameContentCapture capture)
     : FramePlanner(Some(Index(depth_limit)), retain_local_subtrees, capture) {}
 
+FramePlanner::~FramePlanner() = default;
+
 void FramePlanner::clear_retained() {
     retained_.clear();
     cached_clips_ = None();
