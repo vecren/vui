@@ -240,6 +240,40 @@ auto shadow_cutout(Rect area, veccss::RoundedClip hole) -> Result<Path, PathErro
     return box_path({ { left, top, end - left, base - top }, {} }, Some(veccss::RoundedClip(hole)));
 }
 
+auto css_filter(const veccss::PaintedFilters &filters) -> Option<LayerFilter> {
+    Vec<FilterStep> steps;
+    const auto append = [&](FilterStep op) {
+        steps.push(rstd::move(op));
+        return Index(steps.len().to_primitive() + 1);
+    };
+    Index current {};
+    for (const auto &op : filters.operations) {
+        const auto original = current;
+        if (op.sigma > 0)
+            current = append({ .kind = FilterKind::Blur, .input = current, .x = op.sigma, .y = op.sigma, .srgb = true });
+        if (op.kind == veccss::FilterOperation::Kind::Brightness && op.amount != 1) {
+            FilterStep brightness { .kind = FilterKind::ColorMatrix, .input = current, .srgb = true };
+            brightness.matrix[0] = brightness.matrix[6] = brightness.matrix[12] = float(op.amount);
+            brightness.matrix[18] = 1;
+            current = append(rstd::move(brightness));
+        } else if (op.kind == veccss::FilterOperation::Kind::DropShadow) {
+            const auto shifted = append({ .kind = FilterKind::Offset, .input = current, .x = op.offset.x, .y = op.offset.y });
+            const auto color = op.shadow_color(filters.current);
+            FilterStep tint { .kind = FilterKind::ColorMatrix, .input = shifted, .srgb = true };
+            tint.matrix[4] = color.red / 255.f;
+            tint.matrix[9] = color.green / 255.f;
+            tint.matrix[14] = color.blue / 255.f;
+            tint.matrix[18] = color.alpha / 255.f;
+            const auto shadow = append(rstd::move(tint));
+            current = append({ .kind = FilterKind::Composite, .input = original, .input2 = shadow, .srgb = true });
+        }
+    }
+    if (steps.is_empty())
+        return None();
+    auto filter = LayerFilter::create(steps.as_slice());
+    return filter ? Some(filter.unwrap()) : None<LayerFilter>();
+}
+
 auto blur_filter(Scalar sigma) -> Option<LayerFilter> {
     if (sigma <= 0)
         return None();
@@ -554,20 +588,28 @@ struct TextAdapter {
         const auto append_boxes = [&](auto ranges, auto &output, bool inline_boxes) {
             for (veccss::Index i = 0; usize(i) < ranges.len(); ++i) {
                 const auto range = ranges[usize(i)].range;
-                if (inline_boxes && range.begin == range.end) {
-                    // Empty inlines have a position even when there are no glyphs to select.
-                    auto index = layout.boundaries().snap(range.begin, TextBoundaryBias::After);
-                    if (index) {
-                        if (auto caret = layout.caret(*index))
-                            output.push({ i, css_rect(caret->bounds) });
+                auto append = [&](const auto &box) {
+                    auto rect = css_rect(box.bounds);
+                    if (inline_boxes && usize(box.line) < layout.lines().len()) {
+                        const auto &line = layout.lines()[usize(box.line)];
+                        if (line.font_ascent + line.font_descent > 0) {
+                            rect.y = line.baseline - line.font_ascent;
+                            rect.height = line.font_ascent + line.font_descent;
+                        }
                     }
-                    continue;
-                }
+                    output.push({ i, rect });
+                };
                 auto boxes = layout.range_boxes({ range.begin, range.end });
                 if (!boxes)
                     return false;
                 for (const auto &box : *boxes)
-                    output.push({ i, css_rect(box.bounds) });
+                    append(box);
+                // Empty inlines and zero-advance objects still generate a fragment.
+                if (inline_boxes && boxes->is_empty()) {
+                    if (auto index = layout.boundaries().snap(range.begin, TextBoundaryBias::After))
+                        if (auto caret = layout.caret(*index))
+                            append(*caret);
+                }
             }
             return true;
         };
@@ -775,7 +817,7 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         batch.finish();
         switch (op) {
         case veccss::Layout::MaskOp::BeginLayer:
-            canvas.save_layer({ .mask = MaskMode::Alpha });
+            canvas.save_layer({ .mask = MaskMode::Alpha, .blend_space = LayerColorSpace::Srgb });
             break;
         case veccss::Layout::MaskOp::BeginMask:
             canvas.begin_layer_mask();
@@ -784,6 +826,19 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
             canvas.restore();
             break;
         }
+    };
+    const auto push_filter = [&](const veccss::PaintedFilters &filters) {
+        batch.finish();
+        canvas.save();
+        if (filters.clip)
+            canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*filters.clip)));
+        const auto &m = filters.linear;
+        canvas.save_layer({ .filter = rich_text_detail::css_filter(filters), .effect_transform = { m.a, m.b, m.c, m.d, 0, 0 }, .blend_space = LayerColorSpace::Srgb });
+    };
+    const auto pop_filter = [&] {
+        batch.finish();
+        canvas.restore();
+        canvas.restore();
     };
     const auto backdrop = [&](const veccss::PaintedBackdrop &value) {
         batch.finish();
@@ -805,7 +860,9 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     auto batched = dyn<veccss::PaintSink>::from_ref(pass);
     auto sink = text_blend_space == LayerColorSpace::Srgb ? batched.as_ref() : delegate.as_ref();
     Clips clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref(), Some(Clips::PushTransform::from_ref(push_transform).as_ref()) };
-    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(clips), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
+    using Filters = veccss::Layout::FilterPaint;
+    Filters filters { Filters::Push::from_ref(push_filter).as_ref(), Filters::Pop::from_ref(pop_filter).as_ref() };
+    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(clips), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()), Some(filters));
     batch.finish();
 }
 
@@ -889,7 +946,8 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         canvas.clip(vui::Shape::rectangle(canvas_rect(rect)));
         if (paint.opacity < 1)
             canvas.save_layer({ .opacity = static_cast<float>(paint.opacity) });
-        const auto target = canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height });
+        const auto target = paint.vector_viewport ? canvas_rect(*paint.vector_viewport)
+                                                  : canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height });
         if (paint.local) {
             auto draw = *self().local_vector;
             (*draw)(canvas, *paint.local, target);
