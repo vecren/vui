@@ -878,7 +878,9 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
     if (focus_revision_ == ~Serial {})
         rstd::panic("vui focus revision exhausted");
     ++focus_revision_;
-    clipboard_pending_.clear();
+    clipboard_pending_.retain([](const ClipboardPending &request) {
+        return !request.focus_revision;
+    });
     const auto old = focus_;
     if (old != target) {
         cancel_text_input(text_reason);
@@ -1952,67 +1954,60 @@ auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrou
 auto EventRouter::clear_clipboard() -> Result<empty, InputError> {
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
-    clipboard_read_ = None();
-    clipboard_write_ = None();
-    clipboard_request_ = None();
-    clipboard_write_request_ = None();
+    clipboard_ = None();
     clipboard_pending_.clear();
     return Ok(empty {});
 }
 
-auto EventRouter::read_clipboard() -> Result<String, ClipboardError> {
-    if (closed_)
-        return Err(ClipboardError::Unavailable);
-    if (clipboard_read_.is_none())
-        return Err(ClipboardError::Unsupported);
-    return (*clipboard_read_)->operator()();
+void EventRouter::prune_clipboard() {
+    clipboard_pending_.retain([&](const ClipboardPending &request) {
+        auto mount = document_.mount_state(request.target);
+        return mount && mount->mounted && mount->generation == request.mount;
+    });
 }
 
-auto EventRouter::request_clipboard(UiId target, ClipboardRead read) -> Result<Serial, ClipboardError> {
-    if (closed_ || !window_focused_ || focus_ != Some(target))
+auto EventRouter::clipboard_mount(UiId target, ClipboardWriteScope scope) -> Result<Serial, ClipboardError> {
+    if (closed_ || !window_focused_ || (scope == ClipboardWriteScope::Focus && focus_ != Some(target)) ||
+        !update_ || !input_current_mount(document_, *update_, target))
         return Err(ClipboardError::Unavailable);
-    if (clipboard_request_.is_none())
+    if (!clipboard_)
         return Err(ClipboardError::Unsupported);
     if (clipboard_pending_.len() >= usize(32))
         return Err(ClipboardError::Limit);
-    auto id = new_session();
-    clipboard_pending_.push({ id, target, focus_revision_, false, read });
-    auto result = (*clipboard_request_)->operator()(id, read);
-    if (result.is_err()) {
-        clipboard_pending_.retain([&](const ClipboardPending &pending) {
-            return pending.id != id;
-        });
-        return Err(result.unwrap_err());
-    }
-    return Ok(id);
+    return Ok(Serial(update_->get(target)->mount_generation));
 }
 
-auto EventRouter::write_clipboard(ref<str> text) -> Result<empty, ClipboardError> {
-    if (closed_)
-        return Err(ClipboardError::Unavailable);
-    if (clipboard_write_.is_none())
-        return Err(ClipboardError::Unsupported);
-    return (*clipboard_write_)->operator()(text);
+auto EventRouter::request_clipboard(UiId target, ClipboardRead read)
+    -> Result<ClipboardRequest<ClipEntry>, ClipboardError> {
+    auto mount = clipboard_mount(target, ClipboardWriteScope::Focus);
+    if (!mount)
+        return Err(mount.unwrap_err());
+    auto id = new_session();
+    auto result = (*clipboard_)->get_clip_entry(id, read);
+    if (!result)
+        return Err(result.unwrap_err());
+    if (result->is_pending())
+        clipboard_pending_.push({ id, target, Some(Serial(focus_revision_)), *mount, false, read });
+    else if (result->value().is<ClipFormat::Image>() &&
+             (read != ClipboardRead::ImageOrText || !result->value().as<ClipFormat::Image>().valid()))
+        return Err(ClipboardError::Failed);
+    return Ok(ClipboardRequest<ClipEntry> { id, rstd::move(result).unwrap() });
 }
 
-auto EventRouter::request_clipboard_write(UiId target, Serial activation, ref<str> text)
-    -> Result<Serial, ClipboardError> {
-    if (closed_ || !window_focused_ || focus_ != Some(target))
-        return Err(ClipboardError::Unavailable);
-    if (clipboard_write_request_.is_none())
-        return Err(ClipboardError::Unsupported);
-    if (clipboard_pending_.len() >= usize(32))
-        return Err(ClipboardError::Limit);
+auto EventRouter::request_clipboard_write(UiId target, Serial activation, ref<str> text, ClipboardWriteScope scope)
+    -> Result<ClipboardRequest<void>, ClipboardError> {
+    auto mount = clipboard_mount(target, scope);
+    if (!mount)
+        return Err(mount.unwrap_err());
     auto id = new_session();
-    clipboard_pending_.push({ id, target, focus_revision_, true });
-    auto result = (*clipboard_write_request_)->operator()(id, activation, text);
-    if (result.is_err()) {
-        clipboard_pending_.retain([&](const ClipboardPending &pending) {
-            return pending.id != id;
-        });
+    auto result = (*clipboard_)->set_text(id, activation, text);
+    if (!result)
         return Err(result.unwrap_err());
+    if (result->is_pending()) {
+        auto revision = scope == ClipboardWriteScope::Focus ? Some(Serial(focus_revision_)) : None<Serial>();
+        clipboard_pending_.push({ id, target, revision, *mount, true });
     }
-    return Ok(id);
+    return Ok(ClipboardRequest<void> { id, rstd::move(result).unwrap() });
 }
 
 auto EventRouter::native_capture(Index id, DeviceId device) const -> NativeCaptureResult {
@@ -2526,6 +2521,7 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         return Ok(empty {});
     index_routes();
     begin();
+    prune_clipboard();
     auto cancelled = arena_.cancel_detached(*update_, contacts_.as_slice());
     if (cancelled.is_err())
         failure_ = Some(cancelled.unwrap_err());
@@ -2660,6 +2656,8 @@ auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -
         }
     }
     update_ = Some(rstd::move(update));
+    if (topology_changed)
+        prune_clipboard();
     if (focus_ && text_link_focus_ && !focused_text_link(*focus_))
         change_focus(None());
     controls_ = true;
@@ -2929,6 +2927,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             clear_hover(*value);
         }
     } else if (reset_event) {
+        clipboard_pending_.clear();
         availability_dirty_ = true;
         controls_ = false;
         scopes_.forget_focus();
@@ -2945,6 +2944,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         availability_dirty_ = true;
         controls_ = false;
         window_focused_ = false;
+        clipboard_pending_.clear();
         scopes_.forget_focus();
         for (auto &value : pointers_) {
             cancel(value, CancelReason::FocusLost);
@@ -2974,20 +2974,21 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             route(*update_, *hit, input);
     } else if (clipboard_event || clipboard_write_event) {
         Option<UiId> target;
-        for (const auto &pending : clipboard_pending_)
-            if (pending.id == input.clipboard_request && pending.write == clipboard_write_event &&
-                pending.focus_revision == focus_revision_ && focus_ == Some(pending.target)) {
-                if (input.clipboard_image.present() && pending.read != ClipboardRead::ImageOrText)
-                    return Err(InputError::InvalidEvent);
+        for (const auto &pending : clipboard_pending_) {
+            if (pending.id != input.clipboard_request || pending.write != clipboard_write_event)
+                continue;
+            if (input.clipboard_image.present() && pending.read != ClipboardRead::ImageOrText)
+                return Err(InputError::InvalidEvent);
+            if ((!pending.focus_revision || (*pending.focus_revision == focus_revision_ && focus_ == Some(pending.target))) &&
+                input_current_mount(document_, *update_, pending.target) &&
+                update_->get(pending.target)->mount_generation == pending.mount)
                 target = Some(UiId(pending.target));
-                break;
-            }
-        if (target.is_some())
-            clipboard_pending_.retain(
-                [&](const ClipboardPending &pending) {
-                    return pending.id != input.clipboard_request;
-                });
-        if (target.is_some())
+            break;
+        }
+        clipboard_pending_.retain([&](const ClipboardPending &pending) {
+            return pending.id != input.clipboard_request || pending.write != clipboard_write_event;
+        });
+        if (target)
             route(*update_, *target, input, true);
     } else if (text_event || text_key) {
         if (text_client_.is_some() && text_request_.is_some() &&
@@ -3212,6 +3213,7 @@ auto EventRouter::close() -> Result<empty, InputError> {
     cursor_pointer_ = None();
     native_pointer_cursor_ = None();
     text_clients_.clear();
+    clipboard_ = None();
     clipboard_pending_.clear();
     delivered_text_state_ = None();
     update_ = None();
@@ -3223,15 +3225,12 @@ auto EventContext::document() -> UiDocument & { return router_.document_; }
 auto EventContext::restart_text_input() -> Result<empty, InputError> {
     return router_.restart_text_input(event_.current);
 }
-auto EventContext::read_clipboard() -> Result<String, ClipboardError> { return router_.read_clipboard(); }
-auto EventContext::request_clipboard(ClipboardRead read) -> Result<Serial, ClipboardError> {
+auto EventContext::request_clipboard(ClipboardRead read) -> Result<ClipboardRequest<ClipEntry>, ClipboardError> {
     return router_.request_clipboard(event_.current, read);
 }
-auto EventContext::request_clipboard_write(ref<str> text) -> Result<Serial, ClipboardError> {
-    return router_.request_clipboard_write(event_.current, event_.input.activation, text);
-}
-auto EventContext::write_clipboard(ref<str> text) -> Result<empty, ClipboardError> {
-    return router_.write_clipboard(text);
+auto EventContext::request_clipboard_write(ref<str> text, ClipboardWriteScope scope)
+    -> Result<ClipboardRequest<void>, ClipboardError> {
+    return router_.request_clipboard_write(event_.current, event_.input.activation, text, scope);
 }
 auto EventContext::visual(UiId id) const -> const UiVisual * { return router_.update_->get(id); }
 auto EventContext::content_position() const -> Option<Point> {

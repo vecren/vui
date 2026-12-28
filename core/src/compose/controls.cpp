@@ -226,17 +226,17 @@ struct [[pmacro::derive("rstd::PartialEq")]] NativeButtonModifier {
     struct Node {
         static constexpr bool hit_test_at_modifier = true;
         ButtonOptions options;
-        UiDocument *document {};
+        UiSession *session {};
 
         auto attach(BehaviorContext &context, rstd::rc::Weak<Node> receiver) -> ComposeResult<EffectLease> {
             auto result = configure_click_focus(context, options);
             if (result.is_err())
                 return Err(result.unwrap_err());
-            document = &context.document();
+            session = &context.session();
             return Ok(EffectLease([&input = context.session().input(), target = context.target(), role = context.role(), receiver] {
                 input.clear_modifier_focus_target(target, role);
                 if (auto node = receiver.upgrade())
-                    node->get()->document = nullptr;
+                    node->get()->session = nullptr;
             }));
         }
         void handle(EventContext &context, const RoutedEvent &event) {
@@ -244,9 +244,9 @@ struct [[pmacro::derive("rstd::PartialEq")]] NativeButtonModifier {
                 state->handle(context, event);
         }
         auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
-            if (document)
-                if (auto *state = document->state<ButtonState>(context.paint().id()))
-                    state->draw_background(context.paint());
+            if (session)
+                if (auto *state = session->document().state<ButtonState>(context.paint().id()))
+                    state->draw_background(context.paint(), session->input());
             return context.draw_content();
         }
     };
@@ -255,7 +255,7 @@ struct [[pmacro::derive("rstd::PartialEq")]] NativeButtonModifier {
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { options }); }
     auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
-        if (node.document && focus_mode(node.options) != focus_mode(options)) {
+        if (node.session && focus_mode(node.options) != focus_mode(options)) {
             auto result = configure_click_focus(context, options);
             if (result.is_err())
                 return Err(result.unwrap_err());

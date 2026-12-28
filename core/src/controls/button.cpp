@@ -232,11 +232,18 @@ void ButtonState::paint(EventContext &context, UiId id) {
     context.document().set_background(id, color, style_.radius);
 }
 
-void ButtonState::draw_background(PaintContext &paint) {
+auto ButtonState::visual_status(const EventRouter &input, UiId id) const -> ButtonStatus {
+    auto result = status();
+    if (result.focused && !options_.focus_on_press && input.focus_state(id).origin == FocusOrigin::Pointer)
+        result.focused = false;
+    return result;
+}
+
+void ButtonState::draw_background(PaintContext &paint, const EventRouter &input) {
     if (options_.appearance != ButtonAppearance::Default)
         return;
     const auto size = paint.size();
-    const auto color = style_.background(status());
+    const auto color = style_.background(visual_status(input, paint.id()));
     paint.canvas().rect({ 0, 0, size.width, size.height }, color, style_.radius);
 }
 
@@ -315,7 +322,7 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
             suppress_release_ = false;
             pointer_ = Some(PointerKey(pointer));
             inside_ = context.hit_within();
-            if (options_.focus_on_press)
+            if (options_.focus_on_press || focused_)
                 context.focus();
         }
         consume(context);

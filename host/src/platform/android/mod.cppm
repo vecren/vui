@@ -71,7 +71,7 @@ class AndroidHost final : public gpu::SurfaceHost {
     auto perform_haptic_feedback(HapticFeedback feedback) const -> bool;
     auto accessibility_nodes(JNIEnv *, const SemanticsSnapshot &) const -> jobjectArray;
     auto write_clipboard(ref<str>) -> Result<empty, ClipboardError>;
-    auto request_clipboard(Serial) -> Result<empty, ClipboardError>;
+    auto request_clipboard(Serial, ClipboardRead = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial, Serial activation, ref<str>) -> Result<empty, ClipboardError>;
     auto instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> override;
     auto create_surface(const vvk::Instance &) -> Result<gpu::NativeSurface, gpu::Error> override;

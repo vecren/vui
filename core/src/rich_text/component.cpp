@@ -1465,12 +1465,11 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         else if ((input.modifiers.control || input.modifiers.meta) && input.key == Key::C) {
             auto value = text();
             auto request = context.request_clipboard_write(value.as_str());
-            if (request)
-                pending = Some(request.unwrap());
-            else if (request.unwrap_err() == ClipboardError::Unsupported)
-                feedback(context.write_clipboard(value.as_str()).is_ok());
+            pending = None();
+            if (request && request->result.is_pending())
+                pending = Some(request->id);
             else
-                feedback(false);
+                feedback(request.is_ok());
         } else
             return;
         context.prevent_default();

@@ -825,20 +825,16 @@ void TextFieldState::run_command(EventContext &context, TextFieldCommand command
                 return;
             }
             auto request = context.request_clipboard_write(value.selected_text());
-            if (request.is_ok()) {
-                write_request_ = Some(request.unwrap());
+            if (!request)
+                error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
+            else if (request->result.is_pending()) {
+                write_request_ = Some(request->id);
                 write_version_ = Some(version->version());
                 write_cut_ = command == TextFieldCommand::Cut;
-            } else if (request.unwrap_err() == ClipboardError::Unsupported) {
-                auto result = context.write_clipboard(value.selected_text());
-                if (result.is_err())
-                    error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
-                else if (command == TextFieldCommand::Cut)
-                    changed = accept(edit_.insert(""_str));
-                else
-                    error_ = None();
-            } else
-                error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
+            } else if (command == TextFieldCommand::Cut)
+                changed = accept(edit_.insert(""_str));
+            else
+                error_ = None();
         }
     } else if (command == TextFieldCommand::Paste) {
         paste_request_ = None();
@@ -850,17 +846,19 @@ void TextFieldState::run_command(EventContext &context, TextFieldCommand command
         }
         const bool images = options_.accept_images && !options_.secure && !value.composing;
         auto request = context.request_clipboard(images ? ClipboardRead::ImageOrText : ClipboardRead::Text);
-        if (request.is_ok()) {
-            paste_request_ = Some(request.unwrap());
-            paste_version_ = Some(version->version());
-        } else if (request.unwrap_err() == ClipboardError::Unsupported) {
-            auto result = context.read_clipboard();
-            if (result.is_err())
-                error_ = Some(TextFieldError { .clipboard = Some(result.unwrap_err()) });
-            else
-                changed = accept(edit_.insert(result->as_str()));
-        } else
+        if (!request)
             error_ = Some(TextFieldError { .clipboard = Some(request.unwrap_err()) });
+        else if (request->result.is_pending()) {
+            paste_request_ = Some(request->id);
+            paste_version_ = Some(version->version());
+        } else {
+            auto &entry = request->result.value();
+            if (entry.is<ClipFormat::Image>()) {
+                error_ = None();
+                image_pasted_.emit(context, entry.as<ClipFormat::Image>()).unwrap();
+            } else
+                changed = accept(edit_.insert(entry.as<ClipFormat::Text>().as_str()));
+        }
     } else if (command == TextFieldCommand::SelectAll)
         changed = accept(edit_.select_all());
     if (changed) {

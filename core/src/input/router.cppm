@@ -35,6 +35,15 @@ struct Behavior {
     template <class T>
     using Funcs = rstd::TraitFuncs<&T::handle>;
 };
+enum class ClipboardWriteScope { Focus,
+                                 Source };
+
+template <class T>
+struct ClipboardRequest {
+    Serial id;
+    rstd::task::Poll<T> result;
+};
+
 class EventContext {
     EventRouter &router_;
     const RoutedEvent &event_;
@@ -81,10 +90,9 @@ class EventContext {
     auto focused_text_link() const -> Option<Serial>;
     auto activate_text_link(Serial id) -> bool;
     auto restart_text_input() -> Result<empty, InputError>;
-    auto read_clipboard() -> Result<String, ClipboardError>;
-    auto request_clipboard(ClipboardRead read = ClipboardRead::Text) -> Result<Serial, ClipboardError>;
-    auto request_clipboard_write(ref<str>) -> Result<Serial, ClipboardError>;
-    auto write_clipboard(ref<str>) -> Result<empty, ClipboardError>;
+    auto request_clipboard(ClipboardRead read = ClipboardRead::Text) -> Result<ClipboardRequest<ClipEntry>, ClipboardError>;
+    auto request_clipboard_write(ref<str> text, ClipboardWriteScope scope = ClipboardWriteScope::Focus)
+        -> Result<ClipboardRequest<void>, ClipboardError>;
     template <class F>
     auto defer(F callback) -> Result<Serial, UiError> {
         return document().defer(rstd::move(callback));
@@ -389,19 +397,18 @@ class EventRouter {
     };
     Vec<TextClientEntry> text_clients_;
     Option<TextInputState> delivered_text_state_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>> clipboard_read_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>> clipboard_write_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, ClipboardRead)>>>> clipboard_request_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>>
-        clipboard_write_request_;
+    Option<Box<rstd::dyn<Clipboard>>> clipboard_;
     struct ClipboardPending {
         Serial id;
         UiId target;
-        Serial focus_revision;
+        Option<Serial> focus_revision;
+        Serial mount;
         bool write {};
         ClipboardRead read {};
     };
     Vec<ClipboardPending> clipboard_pending_;
+    auto clipboard_mount(UiId target, ClipboardWriteScope scope) -> Result<Serial, ClipboardError>;
+    void prune_clipboard();
     struct WheelPassThrough {
         UiId target;
         BindingGuard guard;
@@ -773,57 +780,23 @@ class EventRouter {
                                     TextInputComposition composition = {}, bool resend = false)
         -> Result<empty, InputError>;
     auto restart_text_input(UiId client) -> Result<empty, InputError>;
-    template <class Read, class Write>
-    auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
+    template <class T>
+        requires rstd::Impled<T, Clipboard>
+    auto set_clipboard(T provider) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
             return Err(InputError::Reentrant);
-        clipboard_request_ = None();
-        clipboard_write_request_ = None();
+        clipboard_ = Some(Box<rstd::dyn<Clipboard>>::make(rstd::move(provider)));
         clipboard_pending_.clear();
-        clipboard_read_ = Some(Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>::make(rstd::move(read)));
-        clipboard_write_ =
-            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>::make(rstd::move(write)));
-        return Ok(empty {});
-    }
-    template <class Request>
-    auto set_clipboard_request(Request request) -> Result<empty, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route())
-            return Err(InputError::Reentrant);
-        clipboard_pending_.retain([](const ClipboardPending &pending) {
-            return pending.write;
-        });
-        clipboard_request_ = Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, ClipboardRead)>>>::make(
-            [request = rstd::move(request)](Serial id, ClipboardRead read) mutable {
-                if constexpr (requires { request(id, read); })
-                    return request(id, read);
-                else
-                    return request(id);
-            }));
-        return Ok(empty {});
-    }
-    template <class Request>
-    auto set_clipboard_write_request(Request request) -> Result<empty, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route())
-            return Err(InputError::Reentrant);
-        clipboard_pending_.retain([](const ClipboardPending &pending) {
-            return !pending.write;
-        });
-        clipboard_write_request_ =
-            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>::make(
-                rstd::move(request)));
         return Ok(empty {});
     }
     auto clear_clipboard() -> Result<empty, InputError>;
-    auto read_clipboard() -> Result<String, ClipboardError>;
-    auto request_clipboard(UiId target, ClipboardRead read = ClipboardRead::Text) -> Result<Serial, ClipboardError>;
-    auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
-    auto request_clipboard_write(UiId target, Serial activation, ref<str> text) -> Result<Serial, ClipboardError>;
+    auto request_clipboard(UiId target, ClipboardRead read = ClipboardRead::Text)
+        -> Result<ClipboardRequest<ClipEntry>, ClipboardError>;
+    auto request_clipboard_write(UiId target, Serial activation, ref<str> text,
+                                 ClipboardWriteScope scope = ClipboardWriteScope::Focus)
+        -> Result<ClipboardRequest<void>, ClipboardError>;
     auto native_capture(Index id, DeviceId device = 0) const -> NativeCaptureResult;
     template <class F>
     void set_navigation(F policy) {

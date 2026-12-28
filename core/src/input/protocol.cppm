@@ -238,6 +238,30 @@ class ClipboardImage {
     }
 };
 
+enum class ClipFormat { Text,
+                        Image };
+using ClipEntry = rstd::Choice<rstd::choice_case<ClipFormat::Text, String>,
+                               rstd::choice_case<ClipFormat::Image, ClipboardImage>>;
+
+template <class T>
+using ClipboardResult = Result<rstd::task::Poll<T>, ClipboardError>;
+
+// Pending operations complete through the input queue with the supplied request id.
+struct Clipboard {
+    template <class Self, class Delegate = void>
+    struct Api {
+        using Trait = Clipboard;
+        auto get_clip_entry(Serial id, ClipboardRead read) -> ClipboardResult<ClipEntry> {
+            return rstd::trait_call<0>(this, id, read);
+        }
+        auto set_text(Serial id, Serial activation, ref<str> text) -> ClipboardResult<void> {
+            return rstd::trait_call<1>(this, id, activation, text);
+        }
+    };
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::get_clip_entry, &T::set_text>;
+};
+
 struct TextInputSelection {
     Index start {};
     Option<Index> end;

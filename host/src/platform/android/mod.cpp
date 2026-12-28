@@ -847,7 +847,7 @@ auto AndroidHost::write_clipboard(ref<str> text) -> Result<empty, ClipboardError
     current.env->ExceptionClear();
     return Err(ClipboardError::Failed);
 }
-auto AndroidHost::request_clipboard(Serial id) -> Result<empty, ClipboardError> {
+auto AndroidHost::request_clipboard(Serial id, ClipboardRead) -> Result<empty, ClipboardError> {
     if (!data_->queue.can_reserve(usize()))
         return Err(ClipboardError::Limit);
     auto text = read_clipboard();

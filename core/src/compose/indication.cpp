@@ -129,7 +129,8 @@ struct IndicationNode {
             auto &paint = context.paint();
             ButtonStatus status { .hovered = hovered };
             if (!overlay) {
-                status = Button::status(session->document(), host).unwrap_or(ButtonStatus {});
+                if (auto *button = session->document().state<ButtonState>(host))
+                    status = button->visual_status(session->input(), host);
                 status.pressed = false;
             }
             if (pressed && !Button::status(session->document(), active).unwrap_or(ButtonStatus {}).pressed) {

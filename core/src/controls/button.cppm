@@ -127,7 +127,8 @@ class ButtonState {
     explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color {}, 0) {}
     ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius, bool positioned = false)
         : style_(style), options_(options), original_background_(background), original_radius_(radius), positioned_(positioned) {}
-    void draw_background(PaintContext &);
+    auto visual_status(const EventRouter &input, UiId id) const -> ButtonStatus;
+    void draw_background(PaintContext &, const EventRouter &);
     auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style) -> Result<empty, ControlError>;
     auto set_tint_frame_interval(Serial value) -> Result<empty, UiError> {
         return tint_.is_some() ? tint_->get()->set_frame_interval(value)

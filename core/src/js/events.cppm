@@ -35,7 +35,7 @@ struct Callback : BoundCallback {
 auto with_hover(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
 auto input_events(const Props &, cx::CompositionContext &) -> cx::Modifier;
 auto button_style(const Props &) -> ButtonStyle;
-auto clipboard(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
+auto clipboard(cx::Element, const Props &, cx::CompositionContext &, ClipboardWriteScope) -> cx::Element;
 auto animated(const Props &, cx::CompositionContext &) -> cx::Element;
 }
 
@@ -174,7 +174,7 @@ auto button_style(const Props &props) -> ButtonStyle {
     return style;
 }
 
-auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &scope) -> cx::Element {
+auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &scope, ClipboardWriteScope write_scope) -> cx::Element {
     auto text = props.get("copyText"_str);
     auto report = !props.get("onCopyResult"_str).is_undefined();
     if (text.is_undefined()) {
@@ -188,7 +188,8 @@ auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &s
     return cx::with_clipboard_write(rstd::move(button), String::make(vecjs::as_text(text)->utf8()), [complete = rstd::move(complete)](Result<empty, ClipboardError> result) {
         if (complete)
             complete->notify(result.is_ok());
-    });
+    },
+                                    write_scope);
 }
 
 auto animated(const Props &props, cx::CompositionContext &scope) -> cx::Element {

@@ -4,6 +4,7 @@ module;
 
 module vui.host;
 import :android_application;
+import :session;
 import :frames.worker;
 import vui;
 
@@ -138,18 +139,10 @@ struct AndroidBridge {
             [&host](Option<TextInputState> state) {
                 return host.text_input(rstd::move(state));
             });
-        (void)input.set_clipboard([&host] {
-            return host.read_clipboard();
-        },
-                                  [&host](ref<str> text) {
-                                      return host.write_clipboard(text);
-                                  });
-        (void)input.set_clipboard_request([&host](Serial id) {
-            return host.request_clipboard(id);
-        });
-        (void)input.set_clipboard_write_request([&host](Serial id, Serial activation, ref<str> text) {
-            return host.request_clipboard_write(id, activation, text);
-        });
+        if (input.set_clipboard(HostClipboard { host }).is_err()) {
+            delete app;
+            return 0;
+        }
         (void)data.session.set_frame_waker(Some(host.waker()));
         auto configured = app->configure(data.session);
         if (configured.is_err()) {
