@@ -52,7 +52,7 @@ auto Engine::at(Value array, Index index) -> Value {
 
 auto Engine::key(Value value) -> cx::Key {
     if (auto key = vecjs::as_text(value)) {
-        cx::require(!key->unpaired, "invalid string key"_str);
+        cx::require(!key->flat().unpaired, "invalid string key"_str);
         return cx::Key { key->utf8() };
     }
     cx::require(value.is_number(), "expected a string or numeric key"_str);
