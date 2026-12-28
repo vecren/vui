@@ -695,10 +695,25 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         local.a == 1 && local.b == 0 && local.c == 0 && local.d == 1)
         snap_background = Some(veccss::Layout::SnapBackground::from_ref(snap).as_ref());
     using Clips = veccss::Layout::ClipPaint;
+    const auto transform = [&](const veccss::BoxTransform &mapping) {
+        const auto &m = mapping.linear;
+        canvas.transform({ m.a, m.b, m.c, m.d, mapping.offset.x, mapping.offset.y });
+    };
+    const auto push_transform = [&](const veccss::BoxTransform &mapping, Option<veccss::Rect> clip) {
+        batch.finish();
+        canvas.save();
+        if (clip)
+            canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*clip)));
+        transform(mapping);
+    };
     const auto push = [&](const veccss::RoundedClip &clip) {
         batch.finish();
         canvas.save();
+        if (!clip.mapping.identity())
+            transform(clip.mapping);
         rich_text_detail::clip_box(canvas, clip);
+        if (!clip.mapping.identity())
+            transform(clip.mapping.inverse());
     };
     const auto pop = [&] {
         batch.finish();
@@ -737,7 +752,8 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     auto delegate = dyn<veccss::PaintSink>::from_ref(*this);
     auto batched = dyn<veccss::PaintSink>::from_ref(pass);
     auto sink = text_blend_space == LayerColorSpace::Srgb ? batched.as_ref() : delegate.as_ref();
-    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
+    Clips clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref(), Some(Clips::PushTransform::from_ref(push_transform).as_ref()) };
+    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(clips), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
     batch.finish();
 }
 
