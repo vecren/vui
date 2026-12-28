@@ -12,17 +12,21 @@ namespace theme = examples::theme;
 namespace {
 auto read_header(ref<str> path) -> coro<String> {
     auto opened = async::spawn_blocking([file = rstd::path::PathBuf::from(path)] {
-        return rstd::fs::File::open(file.as_path());
+        return async::CompletionSource::open_read(file.as_path());
     });
     if (!opened)
         co_return "Could not schedule open"_Str;
     auto file = co_await opened.unwrap();
     if (!file || !*file)
         co_return "Could not open executable"_Str;
-    auto source = async::CompletionSource::file(file->unwrap().into_owned_fd());
+    auto source = file->unwrap();
     auto bytes = co_await async::IoOperation::read_at(source, usize(4), u64(0));
     auto closed = co_await rstd::move(source).release();
-    if (!closed || !bytes || bytes->transferred() != usize(4))
+    if (!bytes)
+        co_return rstd::format("Read failed ({})", bytes.unwrap_err());
+    if (!closed)
+        co_return rstd::format("Release failed ({})", closed.unwrap_err());
+    if (bytes->transferred() != usize(4))
         co_return "Could not read header"_Str;
     auto data = bytes->data();
     co_return rstd::format("{:02x}  {:02x}  {:02x}  {:02x}", data[usize(0)], data[usize(1)], data[usize(2)], data[usize(3)]);

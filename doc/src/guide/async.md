@@ -87,12 +87,21 @@ background task must also be safe to destroy off the UI thread.
 Run `lito run -p vui-async` from `vui/examples`. The window reads the first
 four bytes of its executable. Press **Read again** to restart the effect.
 
-The example opens the file on the blocking pool, then moves the file
-descriptor into an owned completion source. Given an open `rstd::fs::File`,
-the local coroutine can read it directly.
+Use `CompletionSource::open_read` on the blocking pool. It opens the file
+synchronously and returns an owned source ready for completion-based reads.
+On Windows this opens the handle with `FILE_FLAG_OVERLAPPED`, as required
+by [I/O completion ports](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport).
 
 ```cpp
-auto source = rstd::async::CompletionSource::file(rstd::move(file).into_owned_fd());
+auto opened = rstd::async::spawn_blocking([file = rstd::path::PathBuf::from(path)] {
+    return rstd::async::CompletionSource::open_read(file.as_path());
+});
+if (!opened)
+    co_return "Could not schedule open"_Str;
+auto file = co_await opened.unwrap();
+if (!file || !*file)
+    co_return "Could not open executable"_Str;
+auto source = file->unwrap();
 auto bytes = co_await rstd::async::IoOperation::read_at(source, usize(4), u64(0));
 auto closed = co_await rstd::move(source).release();
 ```
