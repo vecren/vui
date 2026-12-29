@@ -943,6 +943,12 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         case veccss::Layout::MaskOp::BeginLayer:
             canvas.save_layer({ .mask = MaskMode::Alpha, .blend_space = LayerColorSpace::Srgb });
             break;
+        case veccss::Layout::MaskOp::BeginSubtract:
+            canvas.save_layer({ .mask = MaskMode::InverseAlpha });
+            break;
+        case veccss::Layout::MaskOp::BeginExclude:
+            canvas.save_layer({ .mask = MaskMode::Xor });
+            break;
         case veccss::Layout::MaskOp::BeginMask:
             canvas.begin_layer_mask();
             break;
