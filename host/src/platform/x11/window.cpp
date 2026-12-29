@@ -762,10 +762,9 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
     while (api().XPending(display) > 0) {
         ffi::XEvent event {};
         api().XNextEvent(display, &event);
-        auto code = (event.type == ffi::KeyPress || event.type == ffi::KeyRelease) ? event.xkey.keycode : 0;
-        auto filtered = text_.filter(event);
-        if (event.type == ffi::KeyPress || event.type == ffi::KeyRelease)
-            event.xkey.keycode = code;
+        // XIM may forward the same key later, or consume it to confirm a candidate.
+        if (text_.filter(event))
+            continue;
         if (event.type == ffi::GenericEvent) {
             auto &cookie = event.xcookie;
             if (xi_.enabled() && cookie.extension == xi_.opcode() && api().XGetEventData(display, &cookie)) {
@@ -868,19 +867,21 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                     next.xkey.time - event.xkey.time < 20)
                     continue;
             }
-            unsigned consumed {};
-            unsigned long symbol {};
-            api().XkbLookupKeySym(display, code, event.xkey.state, &consumed, &symbol);
-            InputEvent input;
-            input.type = event.type == ffi::KeyPress ? EventType::KeyDown : EventType::KeyUp;
-            input.key = key_from_symbol(symbol);
-            input.modifiers = modifiers(event.xkey.state);
-            input.repeat = event.type == ffi::KeyPress && pressed_[code];
-            pressed_[code] = event.type == ffi::KeyPress;
             auto sample = native_time(rstd::uint32_t(event.xkey.time));
-            input.sample_time = sample;
-            emit(rstd::move(input));
-            if (event.type == ffi::KeyPress && !filtered) {
+            unsigned long symbol {};
+            if (code) {
+                unsigned consumed {};
+                api().XkbLookupKeySym(display, code, event.xkey.state, &consumed, &symbol);
+                InputEvent input;
+                input.type = event.type == ffi::KeyPress ? EventType::KeyDown : EventType::KeyUp;
+                input.key = key_from_symbol(symbol);
+                input.modifiers = modifiers(event.xkey.state);
+                input.repeat = event.type == ffi::KeyPress && pressed_[code];
+                pressed_[code] = event.type == ffi::KeyPress;
+                input.sample_time = sample;
+                emit(rstd::move(input));
+            }
+            if (event.type == ffi::KeyPress) {
                 bool invalid {};
                 auto mods = modifiers(event.xkey.state);
                 auto text =

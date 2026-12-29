@@ -1,3 +1,7 @@
+module;
+#if defined(__linux__)
+#include <locale.h>
+#endif
 module vui.host;
 import :application;
 import :session;
@@ -6,6 +10,14 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::host {
+void init_process(int argc, const char *const *argv) {
+#if defined(__linux__)
+    // Xlib reads the process character locale when it opens an input method.
+    setlocale(LC_CTYPE, "");
+#endif
+    rstd::env::args_init(argc, argv);
+}
+
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error> {
     if (session.set_frame_waker(window.event_waker()).is_err()) {
         return Err(gpu::Error { gpu::Stage::State });

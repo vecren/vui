@@ -6,6 +6,9 @@ import :window;
 using namespace rstd::prelude;
 
 export namespace vui::host {
+// Call from main before starting threads. Embedded hosts retain their own process settings.
+[[unsafe]] void init_process(int argc, const char *const *argv);
+
 struct ApplicationOptions {
     const char *title { "vui" };
     Index width { 1280 }, height { 720 };
