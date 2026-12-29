@@ -661,6 +661,14 @@ struct TextAdapter {
             shape.overflow = vectext::TextOverflow::Ellipsis;
         }
         const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
+        vectext::ShapedParagraph local;
+        auto *paragraph = &local;
+        if (request.preparation && request.preparation->data) {
+            if (auto previous = rstd::any::downcast_mut<vectext::ShapedParagraph>(request.preparation->data->deref_mut()))
+                paragraph = &**previous;
+        }
+        if (request.preparation || ellipsis)
+            shape.paragraph = paragraph;
         auto laid_out = document.shape_text(ellipsis ? TextRequest(shape) : rstd::move(shape));
         if (!laid_out)
             return Err(veccss::Error::Backend);
@@ -727,6 +735,11 @@ struct TextAdapter {
                 full = Some(rstd::move(layout));
                 layout = visible.unwrap();
             }
+        }
+        if (request.preparation) {
+            request.preparation->bytes = paragraph->retained_bytes();
+            if (paragraph == &local && request.preparation->bytes != usize())
+                request.preparation->data = Some(veccss::ParagraphPreparation::Storage::make_in(allocator.clone(), rstd::move(local)));
         }
         result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(full) }));
         return Ok(rstd::move(result));

@@ -49,6 +49,10 @@ auto FramePlanner::can_modulate_opacity(slice<DrawOp> operations) -> bool {
 }
 
 auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
+    const auto valid_glyphs = [](const auto &draw) {
+        return !draw.node.valid() && draw.clip == no_clip && draw.color.valid() && draw.tint.valid() &&
+               draw.transform.valid() && finite(draw.origin.x) && finite(draw.origin.y) && draw.effects.valid();
+    };
     for (const auto &draw : draws) {
         if (draw.is_Shape()) {
             const auto &shape = draw.as_Shape();
@@ -71,9 +75,10 @@ auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
                 return false;
         } else if (draw.is_Text()) {
             const auto &text = draw.as_Text();
-            if (text.node.valid() || text.clip != no_clip || !text.color.valid() || !text.tint.valid() ||
-                !text.transform.valid() || !finite(text.origin.x) || !finite(text.origin.y) || !text.effects.valid() ||
-                !text.colors.matches(text.layout.text()))
+            if (!valid_glyphs(text) || !text.colors.matches(text.layout.text()))
+                return false;
+        } else if (draw.is_Glyphs()) {
+            if (!valid_glyphs(draw.as_Glyphs()))
                 return false;
         } else {
             return false;

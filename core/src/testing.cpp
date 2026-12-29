@@ -61,17 +61,23 @@ auto same_hit(const UiUpdate &live, const Option<HitResult> &a, const UiUpdate &
     });
 }
 
-auto same_text(const TextLayout &a, const TextLayout &b) -> bool {
-    if (a.text() != b.text() || a.logical_bounds() != b.logical_bounds() || a.ink_bounds() != b.ink_bounds() ||
-        a.baseline() != b.baseline() || a.hidden_range() != b.hidden_range())
+auto same_glyphs(const auto &a, const auto &b) -> bool {
+    if (a.ink_bounds() != b.ink_bounds() || a.hinting() != b.hinting())
         return false;
     return !first_difference(a.fonts(), b.fonts(), [](const FontInstance &x, const FontInstance &y) {
         return x.name() == y.name();
     }) && !first_difference(a.glyphs(), b.glyphs(), [](const TextGlyph &x, const TextGlyph &y) {
         return x.font == y.font && x.glyph == y.glyph && x.byte_start == y.byte_start && x.byte_end == y.byte_end &&
                x.line == y.line && x.position == y.position && x.advance == y.advance && x.drawable == y.drawable &&
-               x.missing == y.missing && x.synthetic == y.synthetic;
-    }) && !first_difference(a.lines(), b.lines(), [](const TextLine &x, const TextLine &y) {
+               x.missing == y.missing && x.synthetic == y.synthetic && x.x_offset == y.x_offset;
+    });
+}
+
+auto same_text(const TextLayout &a, const TextLayout &b) -> bool {
+    if (a.text() != b.text() || a.logical_bounds() != b.logical_bounds() || a.baseline() != b.baseline() ||
+        a.hidden_range() != b.hidden_range() || !same_glyphs(a, b))
+        return false;
+    return !first_difference(a.lines(), b.lines(), [](const TextLine &x, const TextLine &y) {
         return x.byte_start == y.byte_start && x.byte_end == y.byte_end && x.glyph_start == y.glyph_start &&
                x.glyph_end == y.glyph_end && x.logical == y.logical && x.ink == y.ink && x.baseline == y.baseline &&
                x.ascent == y.ascent && x.descent == y.descent;
@@ -152,10 +158,17 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
                    return same_external(p.source.as_Frame().frame.info(), q.source.as_Frame().frame.info());
                });
     }
+    const auto same_paint = [](const auto &x, const auto &y) {
+        return x.origin == y.origin && x.color == y.color && x.transform == y.transform && x.clip == y.clip &&
+               x.effects == y.effects && x.tint == y.tint && x.local_raster == y.local_raster;
+    };
     if (a.is_Text() && b.is_Text()) {
         const auto &x = a.as_Text(), &y = b.as_Text();
-        return x.origin == y.origin && x.color == y.color && x.transform == y.transform && x.clip == y.clip &&
-               x.effects == y.effects && x.colors == y.colors && x.tint == y.tint && same_text(x.layout, y.layout);
+        return same_paint(x, y) && x.colors == y.colors && x.range == y.range && same_text(x.layout, y.layout);
+    }
+    if (a.is_Glyphs() && b.is_Glyphs()) {
+        const auto &x = a.as_Glyphs(), &y = b.as_Glyphs();
+        return same_paint(x, y) && same_glyphs(x.layout, y.layout);
     }
     if (a.is_Image() && b.is_Image()) {
         const auto &x = a.as_Image(), &y = b.as_Image();
