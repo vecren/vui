@@ -817,8 +817,9 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, MeasureM
         if (Draft || (!node->layout_strategy && !builtin))
             return fail(LayoutIssue::Strategy, "missing_strategy"_str);
         MeasureContext context(*this, *node, id, mode);
+        FlowMeasurement lines;
         auto result = node->layout_strategy ? (*node->layout_strategy)->measure(context, inner)
-                                            : container(kind, options).measure_children(context, inner);
+                                            : container(kind, options).measure_children(context, inner, intrinsic ? nullptr : &lines);
         if (!intrinsic)
             node->subtree_reads_padding |= context.reads_padding;
         if (context.error)
@@ -828,6 +829,14 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, MeasureM
         if (!intrinsic)
             if (auto index = context.missing_child())
                 return fail(LayoutIssue::MissingChild, "unmeasured"_str, UiError::LayoutFailed, index);
+        if (!intrinsic) {
+            if (!options.linear.flow || node->layout_strategy)
+                node->flow_measurement = None();
+            else if (node->flow_measurement)
+                **node->flow_measurement = rstd::move(lines);
+            else
+                node->flow_measurement = Some(detail::document_box<FlowMeasurement>(rstd::move(lines)));
+        }
         desired = result.unwrap();
     } else if (kind == LayoutKind::Viewport && !children.is_empty()) {
         if (children.len() != usize(1))
@@ -1090,7 +1099,7 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
     if (node.layout_strategy || node.kind == LayoutKind::Row || node.kind == LayoutKind::Column || node.kind == LayoutKind::Stack) {
         ArrangeContext context(*this, node, id, padding);
         auto result = node.layout_strategy ? (*node.layout_strategy)->arrange(context, inner)
-                                           : container(node.kind, node.style.container).arrange(context, inner);
+                                           : container(node.kind, node.style.container).arrange(context, inner, node.flow_measurement ? &**node.flow_measurement : nullptr);
         if (context.error.is_some())
             return context.error;
         if (result.is_err())

@@ -48,6 +48,7 @@ struct DocumentNode {
     Option<LayoutConstraints> measure_constraints;
     DocumentPadding measure_padding;
     Option<detail::DocumentBox<DocumentIntrinsicSize>> intrinsic_size;
+    Option<detail::DocumentBox<FlowMeasurement>> flow_measurement;
     PaintPasses paint_passes {};
     bool measure_dirty { true }, arrange_dirty { true }, subtree_arrange_dirty { true };
     bool pending_layout {}, constraint_conflict {}, subtree_reads_padding {};

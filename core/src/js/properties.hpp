@@ -35,6 +35,12 @@ void placement_anchor(const Props &props) {
 }
 
 void validate(ref<str> tag, const NativeProps &props) {
+    if (tag == "Grid"_str)
+        return props.validate(tag, { "align"_str, "children"_str, "gap"_str, "rowGap"_str, "minColumnWidth"_str }, { .root = true });
+    if (tag == "FlowColumn"_str)
+        return props.validate(tag, { "align"_str, "arrangement"_str, "children"_str, "gap"_str, "columnGap"_str, "maxItemsPerColumn"_str }, { .root = true });
+    if (tag == "FlowRow"_str)
+        return props.validate("FlowRow"_str, { "align"_str, "arrangement"_str, "children"_str, "gap"_str, "rowGap"_str, "maxItemsPerRow"_str }, { .root = true });
     if (tag == "Row"_str)
         return props.validate("Row"_str, { "align"_str, "arrangement"_str, "children"_str, "gap"_str, "role"_str }, { .root = true });
     if (tag == "Column"_str)

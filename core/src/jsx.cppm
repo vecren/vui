@@ -29,6 +29,7 @@ inline constexpr auto runtime = R"JS(
 inline constexpr auto layout = R"JS(
     import { native } from "vui/jsx-runtime"
     export const Column = native("Column"), Row = native("Row"), Stack = native("Stack")
+    export const FlowRow = native("FlowRow"), FlowColumn = native("FlowColumn"), Grid = native("Grid")
     export const RowItem = native("RowItem"), ColumnItem = native("ColumnItem"), StackItem = native("StackItem")
     export const Text = native("Text")
     export function loose(value) { return Object.freeze({ loose: value }) }

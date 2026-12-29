@@ -439,7 +439,7 @@ class ComposeBuild {
     struct ItemScope {
         LayoutKind parent { LayoutKind::Item };
         const LayoutItem *item {};
-        bool changed {};
+        bool changed {}, grid {};
     };
     ItemScope item_scope_;
     struct Observation {

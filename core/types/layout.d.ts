@@ -24,6 +24,12 @@ declare module "vui" {
     /** Menus cycle vertically. Toolbars form one Tab stop with arrow navigation along the layout axis. */
     role?: "menu" | "toolbar"
   }
+  /** Wrap by width and distribute weight within each row. rowGap defaults to gap. */
+  export function FlowRow(props: Omit<LinearProps, "role"> & { rowGap?: number, maxItemsPerRow?: number }): Element
+  /** Wrap by height and distribute weight within each column. columnGap defaults to gap. */
+  export function FlowColumn(props: Omit<LinearProps, "role"> & { columnGap?: number, maxItemsPerColumn?: number }): Element
+  /** Equal-width tracks shared by all rows. RowItem supports alignment only. */
+  export function Grid(props: Omit<LinearProps, "role" | "arrangement"> & { minColumnWidth: number, rowGap?: number }): Element
   export function Row(props: LinearProps): Element
   export function Column(props: LinearProps): Element
   export interface StackAlignment { x?: Alignment, y?: Alignment }

@@ -3,7 +3,7 @@
 An editor can evaluate JSX into a tree and compute a preview without mounting
 Vui controls. The host owns the tree, measures leaves such as text and stores
 the resulting rectangles. Vui supplies the JSX runtime and the same row,
-column and stack algorithms used by [Compose and TSX](layout.md).
+column, wrapping, grid and stack algorithms used by [Compose and TSX](layout.md).
 
 ## Load the JSX modules
 
@@ -57,6 +57,24 @@ Leave both keys unset when the weight is absent. A weight of `2` requires
 the child to fill its allocated share. With `loose(2)` the same share is
 an upper bound.
 
+## Wrap rows and columns
+
+Use `LayoutKind::Row` for `FlowRow` and `Grid`, or `LayoutKind::Column`
+for `FlowColumn`. Set `container.linear.flow` to `Some(vui::FlowOptions {
+line_gap, max_items })`. Resolve an omitted `rowGap` or `columnGap`
+to `gap`. Zero means no count limit in C++. Grid uses a positive
+`min_column_width`, no count limit and start arrangement. Only Grid
+rejects item weights.
+
+Keep the successful `FlowMeasurement` with this occurrence until the
+next measurement. Probes and intrinsic queries must leave it untouched.
+The optional `report_line(const vui::FlowLine &, unsigned columns)`
+context method receives each line at placement. `columns` is zero
+outside Grid. `first` is inclusive and `end` is exclusive in the list
+of participating children. `offset` and `cross` locate the line along
+the cross axis. `main` records occupied length including fixed gaps.
+Static hosts own overflow clipping.
+
 ## Measure and place children
 
 Import `vui` and configure a `vui::ContainerLayout` for the parent. Pass
@@ -65,11 +83,12 @@ that takes its measured size, the body of a host layout function can use
 the following sequence.
 
 ```cpp
-auto measured = container.measure_children(ctx, inner);
+vui::FlowMeasurement lines;
+auto measured = container.measure_children(ctx, inner, publish ? &lines : nullptr);
 if (!measured)
     return Err(measured.unwrap_err());
 if (publish) {
-    auto placed = container.arrange_children(ctx, *measured);
+    auto placed = container.arrange_children(ctx, *measured, &lines);
     if (!placed)
         return Err(placed.unwrap_err());
 }

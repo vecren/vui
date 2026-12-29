@@ -1,8 +1,8 @@
 # Custom layouts
 
 Use a native strategy when a control owns its children's geometry.
-Grid tracks, lazy item keys and masonry placement belong to the control.
-For a row, column or stack, use the [built-in containers](containers.md).
+Lazy item keys and masonry placement belong to the control.
+For a row, column, wrapping layout, grid or stack, use the [built-in containers](containers.md).
 
 ## Measure and place
 

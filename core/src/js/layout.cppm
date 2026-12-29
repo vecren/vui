@@ -340,6 +340,26 @@ auto layout_container(ref<str> tag, const Props &props, Vec<cx::Element> childre
     const auto main = enum_prop<MainAxisArrangement>(p, "arrangement"_str).unwrap_or(MainAxisArrangement::Start);
     const auto cross = enum_prop<cx::Align>(p, "align"_str).unwrap_or(cx::Align::Start);
     const auto gap = props.number("gap"_str);
+    if (tag == "Grid"_str) {
+        const auto width = props.number("minColumnWidth"_str);
+        cx::require(width > 0, "Grid requires positive minColumnWidth"_str);
+        return cx::grid(rstd::move(children), { width, gap, props.number("rowGap"_str, gap), static_cast<Alignment>(cross) });
+    }
+    if (tag == "FlowRow"_str || tag == "FlowColumn"_str) {
+        const bool row = tag == "FlowRow"_str;
+        const auto key = row ? "maxItemsPerRow"_str : "maxItemsPerColumn"_str;
+        unsigned cap {};
+        if (p.has(key)) {
+            const auto count = props.number(key);
+            cx::require(count >= 1 && count <= 4294967295.0 && count == static_cast<unsigned>(count),
+                        "flow item limit must be a positive integer"_str);
+            cap = static_cast<unsigned>(count);
+        }
+        const auto align = static_cast<Alignment>(cross);
+        if (!row)
+            return cx::flow_column(rstd::move(children), { gap, props.number("columnGap"_str, gap), cap, align, main });
+        return cx::flow_row(rstd::move(children), { .column_spacing = gap, .row_spacing = props.number("rowGap"_str, gap), .max_items_per_row = cap, .align = align, .arrangement = Some(MainAxisArrangement(main)) });
+    }
     if (tag == "Row"_str)
         return cx::row(cx::RowOptions { .gap = gap, .arrangement = main, .align = cross }, rstd::move(children));
     return cx::column(cx::ColumnOptions { .gap = gap, .arrangement = main, .align = cross }, rstd::move(children));

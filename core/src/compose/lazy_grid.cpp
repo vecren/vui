@@ -37,7 +37,7 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
         const auto stride = value_ + spacing;
         if (!finite(stride) || stride <= 0)
             return Err(UiError::InvalidValue);
-        count = rstd::cmp::max(Scalar(1), rstd::f64((available + spacing) / stride).floor().to_primitive());
+        count = GridTracks::adaptive_count(available, value_, spacing);
     }
     if (!finite(count) || count > Scalar(max_slots))
         return Err(UiError::Limit);
@@ -48,20 +48,16 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
         return Err(UiError::InvalidValue);
     const auto distribute = kind_ != Kind::FixedSize;
     const auto space = rstd::cmp::max(Scalar(0), size_without_spacing);
-    auto width = distribute ? space / count : rstd::cmp::min(available, value_);
-    Scalar remainder {};
-    if (distribute && rstd::f64(space).floor().to_primitive() == space && rstd::f64(spacing).floor().to_primitive() == spacing) {
-        width = rstd::f64(width).floor().to_primitive();
-        remainder = space - width * count;
-    }
+    const auto tracks = distribute ? GridTracks::distribute(space, count, spacing)
+                                   : GridTracks { rstd::cmp::min(available, value_) };
 
     LazyGridSlots result;
     result.sizes.reserve(usize(lane_count));
     result.positions.reserve(usize(lane_count));
     Scalar position {};
-    const auto spare = available - (width * count + remainder + (count - 1) * spacing);
+    const auto spare = available - (tracks.width * count + tracks.remainder + (count - 1) * spacing);
     for (Index lane {}; lane < lane_count; ++lane) {
-        const auto lane_width = width + (Scalar(lane) < remainder ? Scalar(1) : Scalar(0));
+        const auto lane_width = tracks.at(Scalar(lane));
         if (!finite(position + lane_width) || (lane + 1 < lane_count && lane_width + spacing < 0))
             return Err(UiError::InvalidValue);
         result.sizes.push(Scalar(lane_width));

@@ -1,4 +1,4 @@
-# Row, Column and Stack
+# Rows, columns, wrapping, grids and stacks
 
 Use a Row for a horizontal sequence, a Column for a vertical sequence
 and a Stack for overlapping children. In C++, `cx` denotes `vui::compose`.
@@ -6,6 +6,9 @@ and a Stack for overlapping children. In C++, `cx` denotes `vui::compose`.
 | Container | Container options | Per-child declaration |
 | --- | --- | --- |
 | `Row` | `gap`, `arrangement`, vertical `align` | `RowItem` / `cx::row_item` |
+| `FlowRow` | `gap`, `rowGap`, `maxItemsPerRow`, `arrangement`, vertical `align` | `RowItem` / `cx::row_item` |
+| `FlowColumn` | `gap`, `columnGap`, `maxItemsPerColumn`, `arrangement`, horizontal `align` | `ColumnItem` / `cx::column_item` |
+| `Grid` | `minColumnWidth`, `gap`, `rowGap`, vertical `align` | `RowItem` with `align` only |
 | `Column` | `gap`, `arrangement`, horizontal `align` | `ColumnItem` / `cx::column_item` |
 | `Stack` | `align` with `x` and `y` | `StackItem` / `cx::stack_item` |
 
@@ -13,6 +16,68 @@ An ordinary child uses the defaults. Each explicit item describes a direct
 parent-child relationship and must produce one layout root. It adds no
 layout or input node. Put a repeating child's key on its item. Keep the
 condition outside the item if it can remove that root.
+
+## Wrap a row
+
+```tsx
+<FlowRow gap={8} rowGap={6} align="center" maxItemsPerRow={4}>
+    {tags.map(tag => <Chip key={tag.id} label={tag.label} />)}
+</FlowRow>
+```
+
+Each child gets the whole available row width for measurement. A child
+that fits exactly stays on the line. The next line starts below the
+tallest child plus `rowGap`, which defaults to `gap` in TSX. With no
+width limit only `maxItemsPerRow` can force a break. Omit the count
+to let width alone decide. Each line uses its own `arrangement`.
+Children keep their keys and parent across line breaks. A mounted
+FlowRow clips rows overflowing its height.
+
+The width measured before weight allocation determines whether an item
+fits. Prefer a natural or explicit width for a weighted child. A child
+requesting the full width starts its own row. After choosing the members,
+each row divides the remaining space among its own weighted children.
+With `loose(1)` a child may leave room unused. The next row keeps its
+members even if they would fit in the leftover space.
+
+In C++, `cx::flow_row(children, options)` takes `column_spacing`,
+`row_spacing` (default zero), `max_items_per_row` (zero for unlimited),
+`align` and `arrangement`. An explicit `arrangement` overrides the
+older `row_alignment`. `reverse_items_in_row` affects order within
+each line. `right_to_left` requests placement from the right.
+
+## Wrap a column
+
+```tsx
+<FlowColumn gap={6} columnGap={18} maxItemsPerColumn={3}>
+    {notes.map(note => <Note key={note.id} value={note} />)}
+</FlowColumn>
+```
+
+Each column takes the width of its widest item. Give the container a
+bounded height to wrap naturally. The count can also force a new column.
+`columnGap` defaults to `gap` in TSX. `ColumnItem` weights apply within
+one column. In C++ use `cx::flow_column(children, options)` with
+`row_spacing`, `column_spacing`, `max_items_per_column`, `align` and
+`arrangement`.
+
+## Align a grid across rows
+
+```tsx
+<Grid minColumnWidth={100} gap={10} rowGap={8} align="center">
+    {covers.map(cover => <Cover key={cover.id} data={cover} />)}
+</Grid>
+```
+
+Grid fills the bounded width. At 320 units this example gives three
+columns of 100. At 319 it gives two columns of 155 and 154. A partial
+row uses the same tracks. A single column may shrink below its minimum
+if the available width is smaller. Without a width bound, each item gets
+the minimum width in one row. Height follows the tallest item per row.
+`RowItem` may override vertical alignment. Weights and horizontal
+arrangement are unavailable because the grid assigns column widths.
+For C++ use `cx::grid(children, { .min_column_width = 100, .column_spacing = 10, .row_spacing = 8 })`.
+For virtual scrolling use the lazy grid controls.
 
 ## Item identity
 
@@ -76,7 +141,7 @@ Combining them is invalid in both TSX and C++.
 
 ## Weights and spacing
 
-A linear layout reserves gaps, then measures unweighted children in
+A Row or Column reserves gaps, then measures unweighted children in
 logical order against the remaining maximum. An early child using fill
 on the main axis can consume the entire remaining space. Use a weighted
 item to leave room for unweighted siblings at both ends.

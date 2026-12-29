@@ -57,7 +57,8 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
         before.layout.padding != after.layout.padding)
         node.paint_dirty = true;
     if (before.layout != after.layout || before.container != after.container) {
-        if (before.layout == after.layout && before.container.gap == after.container.gap) {
+        if (before.layout == after.layout && before.container.gap == after.container.gap &&
+            before.container.linear.flow == after.container.linear.flow) {
             dirty_arrange(id);
             mark_layout_dirty(Some(id), "style_changed.arrange");
             changed(false, Some(id));

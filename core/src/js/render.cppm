@@ -148,7 +148,7 @@ struct Render {
                 return animated(props, scope);
             if (tag == "WithConstraints"_str)
                 return layout_container(tag, props, {});
-            if (tag == "Column"_str || tag == "Row"_str || tag == "Stack"_str)
+            if (tag == "Column"_str || tag == "Row"_str || tag == "FlowRow"_str || tag == "FlowColumn"_str || tag == "Grid"_str || tag == "Stack"_str)
                 return layout_container(tag, props, children(body, depth));
             error(rstd::format("unknown JSX tag {}", tag));
         };

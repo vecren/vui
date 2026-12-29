@@ -22,12 +22,45 @@ enum class MainAxisArrangement { Start,
                                  SpaceBetween,
                                  SpaceAround,
                                  SpaceEvenly };
+struct GridTracks {
+    Scalar width {}, remainder {};
+    static auto adaptive_count(Scalar available, Scalar minimum, Scalar gap) -> Scalar {
+        return rstd::cmp::max(Scalar(1), rstd::f64((available + gap) / (minimum + gap)).floor().to_primitive());
+    }
+    static auto distribute(Scalar space, Scalar count, Scalar gap) -> GridTracks {
+        auto width = space / count;
+        if (rstd::f64(space).floor().to_primitive() != space || rstd::f64(gap).floor().to_primitive() != gap)
+            return { width };
+        width = rstd::f64(width).floor().to_primitive();
+        return { width, space - width * count };
+    }
+    auto at(Scalar lane) const -> Scalar { return width + (lane < remainder ? Scalar(1) : Scalar(0)); }
+};
+struct FlowLine {
+    usize number {}, first {}, end {};
+    Scalar offset {}, main {}, cross {};
+};
+struct FlowMeasurement {
+    Vec<FlowLine> lines;
+    unsigned columns {};
+};
+struct FlowOptions {
+    Scalar line_gap {};
+    unsigned max_items {};
+    bool reverse_items {}, right_to_left {};
+    Scalar min_column_width {};
+    auto operator==(const FlowOptions &) const -> bool = default;
+};
 struct LinearLayoutOptions {
     MainAxisArrangement arrangement { MainAxisArrangement::Start };
     Option<Alignment> cross_axis_alignment;
+    Option<FlowOptions> flow;
     friend auto operator==(const LinearLayoutOptions &, const LinearLayoutOptions &) -> bool = default;
     auto valid() const -> bool {
-        return arrangement >= MainAxisArrangement::Start && arrangement <= MainAxisArrangement::SpaceEvenly &&
+        return (!flow || (finite(flow->line_gap) && flow->line_gap >= 0 &&
+                          finite(flow->min_column_width) && flow->min_column_width >= 0 &&
+                          (!flow->min_column_width || (!flow->max_items && arrangement == MainAxisArrangement::Start)))) &&
+               arrangement >= MainAxisArrangement::Start && arrangement <= MainAxisArrangement::SpaceEvenly &&
                (!cross_axis_alignment || (valid_alignment(*cross_axis_alignment) && *cross_axis_alignment != Alignment::Stretch));
     }
 };

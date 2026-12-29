@@ -3147,6 +3147,12 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
                              CompositionEnvironment environment, SavedScopeCursor cursor)
     -> ComposeResult<Rc<ComposeDraft>> {
     const auto &declaration = element_data(value);
+    if (item_scope_.grid && declaration.item && declaration.item->data.get(row_child_weight)) {
+        auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+        error.operation = String::make("Grid does not support RowItem weight"_str);
+        error.source = declaration.source;
+        return Err(rstd::move(error));
+    }
     if (declaration.item && (item_scope_.item || item_scope_.parent != declaration.item->parent ||
                              declaration.overlay == OverlayRole::Portal || declaration.error == ElementError::LayoutItem)) {
         auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
@@ -3180,7 +3186,8 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
     if (previous && (previous_parent != previous || !same_item(data, element_data(previous->element))))
         scope.changed = true;
     const bool native = data.kind == ElementKind::Native || data.kind == ElementKind::Custom;
-    item_scope_ = native ? ItemScope { data.layout } : scope;
+    const auto &flow = data.style.container.linear.flow;
+    item_scope_ = native ? ItemScope { .parent = data.layout, .grid = flow && flow->min_column_width > 0 } : scope;
     const bool same_declaration = previous && &data == &element_data(previous->element);
     const InvalidationRoute *route = nullptr;
     if (same_declaration)
