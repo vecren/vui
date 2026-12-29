@@ -323,6 +323,14 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
     canvas.restore();
 }
 
+auto text_whitespace(const veccss::TextRequest &request) -> vectext::TextWhitespace {
+    if (request.editable)
+        return vectext::TextWhitespace::Preserve;
+    if (request.white_space == veccss::WhiteSpace::PreWrap)
+        return vectext::TextWhitespace::PreserveWrap;
+    return veccss::collapses_spaces(request.white_space) ? vectext::TextWhitespace::TrimWrap : vectext::TextWhitespace::Preserve;
+}
+
 auto text_alignment(const veccss::TextRequest &request, bool overflow) -> TextAlignment {
     const auto align = veccss::line_alignment(request.alignment, request.direction, overflow);
     if (align == veccss::LineAlignment::Center)
@@ -400,15 +408,62 @@ struct Paragraph {
     Replacements replacements;
 };
 
+auto for_text_boxes(const TextLayout &layout, veccss::TextRange range, bool use_font_metrics, auto visit) -> bool {
+    const auto append = [&](const auto &box) {
+        auto rect = css_rect(box.bounds);
+        Scalar hanging_right {};
+        if (use_font_metrics && usize(box.line) < layout.lines().len()) {
+            const auto &line = layout.lines()[usize(box.line)];
+            hanging_right = line.hanging_right(box.bounds);
+            if (line.font_ascent + line.font_descent > 0) {
+                rect.y = line.baseline - line.font_ascent;
+                rect.height = line.font_ascent + line.font_descent;
+            }
+        }
+        visit(rect, hanging_right);
+    };
+    auto boxes = layout.range_boxes({ range.begin, range.end });
+    if (!boxes)
+        return false;
+    for (const auto &box : *boxes)
+        append(box);
+    if (use_font_metrics && boxes->is_empty()) {
+        if (auto index = layout.boundaries().snap(range.begin, TextBoundaryBias::After))
+            if (auto caret = layout.caret(*index))
+                append(*caret);
+    }
+    return true;
+}
+
+auto text_range_boxes(const veccss::ParagraphLayout &line, veccss::TextRange range) -> Vec<veccss::Rect> {
+    Vec<veccss::Rect> result;
+    if (!line.data)
+        return result;
+    const auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref());
+    if (!paragraph)
+        return result;
+    const auto &layout = (*paragraph)->layout;
+    const auto start = layout.boundaries().snap(range.begin, TextBoundaryBias::Before);
+    const auto end = layout.boundaries().snap(range.end, TextBoundaryBias::After);
+    if (start && end)
+        for_text_boxes(layout, { *start, *end }, true, [&](veccss::Rect rect, Scalar) {
+            result.push(rstd::move(rect));
+        });
+    return result;
+}
+
 struct TextAdapter {
     UiDocument &document;
+    bool preserve_generic_families;
 
     auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
         auto allocator = memory_allocator(MemoryKind::Text);
         MemoryVector<vectext::TextFontSpan> fonts { allocator.clone() };
         MemoryVector<TextColorSpan> colors { allocator.clone() };
         MemoryVector<TextDecorationSpan> decorations { allocator.clone() };
-        const auto family = [](const veccss::TextStyle &style) {
+        const auto family = [this](const veccss::TextStyle &style) {
+            if (preserve_generic_families && !style.font_family->is_empty())
+                return style.font_family;
             if (style.font_family == "serif"_str)
                 return "Times New Roman"_str;
             if (style.font_family == "sans-serif"_str)
@@ -428,6 +483,27 @@ struct TextAdapter {
             storage.push(rstd::move(list));
             return storage[storage.len() - usize(1)].as_slice();
         };
+        const auto spacing_trim = [](veccss::TextSpacingTrim mode) {
+            using Trim = vectext::TextSpacingTrim;
+            switch (mode) {
+            case veccss::TextSpacingTrim::SpaceAll:
+                return Trim::SpaceAll;
+            case veccss::TextSpacingTrim::TrimBoth:
+                return Trim::TrimBoth;
+            case veccss::TextSpacingTrim::TrimAll:
+                return Trim::TrimAll;
+            case veccss::TextSpacingTrim::TrimStart:
+                return Trim::TrimStart;
+            case veccss::TextSpacingTrim::SpaceFirst:
+                return Trim::SpaceFirst;
+            default:
+                return Trim::Normal;
+            }
+        };
+        const auto slant = [](veccss::SlantMatch match) {
+            return match == veccss::SlantMatch::ObliqueFirst ? vectext::SlantMatch::ObliqueFirst : match == veccss::SlantMatch::ItalicOnly ? vectext::SlantMatch::ItalicOnly
+                                                                                                                                           : vectext::SlantMatch::ItalicFirst;
+        };
         if (request.spans.is_empty() && !request.style.font_features.is_empty() && !request.text->is_empty())
             fonts.push({ .range = { 0, Index(request.text->len().to_primitive()) }, .features = settings(features, request.style.font_features) });
         for (const auto &span : request.spans) {
@@ -439,7 +515,8 @@ struct TextAdapter {
             const bool different_axes = style.font_variations != request.style.font_variations;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             if (different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
-                style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || !style.font_features.is_empty() || min_height > 0) {
+                style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || style.spacing_trim != request.style.spacing_trim || style.hyphens != request.style.hyphens ||
+                style.slant_match != request.style.slant_match || style.allow_synthetic_weight != request.style.allow_synthetic_weight || !style.font_features.is_empty() || min_height > 0) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
                              .size = Some(Scalar(style.font_size)),
@@ -449,7 +526,11 @@ struct TextAdapter {
                              .min_line_height = min_height,
                              .character_spacing = Some(Scalar(style.letter_spacing)),
                              .features = settings(features, style.font_features),
-                             .variations = different_axes ? Some(settings(variations, style.font_variations)) : None<slice<vectext::FontVariation>>() });
+                             .variations = different_axes ? Some(settings(variations, style.font_variations)) : None<slice<vectext::FontVariation>>(),
+                             .spacing_trim = Some(spacing_trim(style.spacing_trim)),
+                             .soft_hyphens = Some(style.hyphens != veccss::Hyphens::None),
+                             .allow_synthetic_weight = Some(bool(style.allow_synthetic_weight)),
+                             .slant_match = Some(slant(style.slant_match)) });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -483,8 +564,7 @@ struct TextAdapter {
         auto inline_objects = vectext::TextInlineObjects::create(request.text, objects.as_slice());
         if (!font_spans || !text_colors || !text_decorations || !inline_objects)
             return Err(veccss::Error::Backend);
-        const auto unwrapped = request.white_space == veccss::WhiteSpace::Pre ||
-                               request.white_space == veccss::WhiteSpace::NoWrap;
+        const auto unwrapped = !veccss::wraps_lines(request.white_space);
         const bool minimum = request.intrinsic && request.intrinsic_width == veccss::IntrinsicWidth::MinContent && !unwrapped;
         auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
         if (minimum)
@@ -502,9 +582,7 @@ struct TextAdapter {
                                                                           : TextWrap::Word,
             .italic = request.style.italic,
             .alignment = text_alignment(request, false),
-            .whitespace = minimum && request.white_space == veccss::WhiteSpace::Normal
-                              ? vectext::TextWhitespace::TrimWrap
-                              : vectext::TextWhitespace::Preserve,
+            .whitespace = text_whitespace(request),
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .character_spacing = request.style.letter_spacing,
@@ -523,6 +601,10 @@ struct TextAdapter {
             .first_line_indent = request.intrinsic ? 0. : request.text_indent,
             .indent_right = request.direction == veccss::Direction::Rtl,
             .trailing_empty_line = request.trailing_empty_line || request.editable,
+            .spacing_trim = spacing_trim(request.style.spacing_trim),
+            .soft_hyphens = request.style.hyphens != veccss::Hyphens::None,
+            .allow_synthetic_weight = request.style.allow_synthetic_weight,
+            .slant_match = slant(request.style.slant_match),
         };
         if (request.max_lines) {
             shape.max_lines = request.max_lines;
@@ -542,12 +624,32 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        result.range_boxes = text_range_boxes;
         const auto widths = layout.primary_widths();
         result.average_char_width = widths.average;
         result.max_char_width = widths.maximum;
         result.zero_width = widths.zero;
-        if (!layout.lines().is_empty())
-            result.last_baseline = Some(veccss::Scalar(layout.lines()[layout.lines().len() - usize(1)].baseline));
+        if (!layout.lines().is_empty()) {
+            const auto &line = layout.lines()[layout.lines().len() - usize(1)];
+            result.last_baseline = Some(veccss::Scalar(line.baseline));
+            result.last_line = Some(veccss::Rect { line.logical.x, line.logical.y, line.logical.width, line.logical.height });
+        }
+        result.hit = [](const veccss::ParagraphLayout &line, veccss::Point point) -> Option<veccss::Index> {
+            if (line.data) {
+                if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref())) {
+                    if (auto hit = (*paragraph)->layout.hit_grapheme({ point.x, point.y }))
+                        return Some(veccss::Index(hit->byte_index));
+                }
+            }
+            return None();
+        };
+        result.word = [](const veccss::ParagraphLayout &line, veccss::Index at) -> Option<veccss::TextRange> {
+            if (line.data)
+                if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref()))
+                    if (auto word = (*paragraph)->layout.boundaries().word_at(at))
+                        return Some(veccss::TextRange { word->range.start, word->range.end });
+            return None();
+        };
         if (request.editable) {
             auto cursor = layout.boundaries().snap(request.cursor, TextBoundaryBias::After);
             if (!cursor)
@@ -556,22 +658,6 @@ struct TextAdapter {
             if (!caret)
                 return Err(veccss::Error::Backend);
             result.caret = Some(css_rect(caret->bounds));
-            result.hit = [](const veccss::ParagraphLayout &line, veccss::Point point) -> Option<veccss::Index> {
-                if (line.data) {
-                    if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref())) {
-                        if (auto hit = (*paragraph)->layout.hit_grapheme({ point.x, point.y }))
-                            return Some(veccss::Index(hit->byte_index));
-                    }
-                }
-                return None();
-            };
-            result.word = [](const veccss::ParagraphLayout &line, veccss::Index at) -> Option<veccss::TextRange> {
-                if (line.data)
-                    if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref()))
-                        if (auto word = (*paragraph)->layout.boundaries().word_at(at))
-                            return Some(veccss::TextRange { word->range.start, word->range.end });
-                return None();
-            };
             if (request.selection.begin != request.selection.end) {
                 auto boxes = layout.range_boxes({ request.selection.begin, request.selection.end });
                 if (!boxes)
@@ -587,29 +673,10 @@ struct TextAdapter {
         }
         const auto append_boxes = [&](auto ranges, auto &output, bool inline_boxes) {
             for (veccss::Index i = 0; usize(i) < ranges.len(); ++i) {
-                const auto range = ranges[usize(i)].range;
-                auto append = [&](const auto &box) {
-                    auto rect = css_rect(box.bounds);
-                    if (inline_boxes && usize(box.line) < layout.lines().len()) {
-                        const auto &line = layout.lines()[usize(box.line)];
-                        if (line.font_ascent + line.font_descent > 0) {
-                            rect.y = line.baseline - line.font_ascent;
-                            rect.height = line.font_ascent + line.font_descent;
-                        }
-                    }
-                    output.push({ i, rect });
-                };
-                auto boxes = layout.range_boxes({ range.begin, range.end });
-                if (!boxes)
+                if (!for_text_boxes(layout, ranges[usize(i)].range, inline_boxes, [&](veccss::Rect rect, Scalar hanging_right) {
+                        output.push({ i, rect, hanging_right });
+                    }))
                     return false;
-                for (const auto &box : *boxes)
-                    append(box);
-                // Empty inlines and zero-advance objects still generate a fragment.
-                if (inline_boxes && boxes->is_empty()) {
-                    if (auto index = layout.boundaries().snap(range.begin, TextBoundaryBias::After))
-                        if (auto caret = layout.caret(*index))
-                            append(*caret);
-                }
             }
             return true;
         };
@@ -871,7 +938,7 @@ using namespace vui::rich_text_detail;
 
 auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRequest &request) const
     -> Result<veccss::ParagraphLayout, veccss::Error> {
-    return TextAdapter { self().document }.layout(request);
+    return TextAdapter { self().document, self().preserve_generic_families }.layout(request);
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {

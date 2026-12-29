@@ -14,6 +14,7 @@ export namespace vui {
 // Keep the shaped paragraph in veccss::Layout so measuring and painting use the same glyphs.
 struct CssTextBackend {
     UiDocument &document;
+    bool preserve_generic_families {};
 };
 struct CssPaintSink {
     using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
