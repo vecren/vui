@@ -62,6 +62,13 @@ struct ContainerLayout {
         if (flow && output) {
             output->lines.clear();
             output->columns = grid ? cap : 0;
+            output->lower = output->upper = 0;
+            if (grid && upper) {
+                const auto stride = flow->min_column_width + gap;
+                if (cap > 1)
+                    output->lower = (cap - 1) * stride + flow->min_column_width;
+                output->upper = cap * stride + flow->min_column_width;
+            }
         }
         auto weight = [&](usize index) {
             auto data = context.child_parent_data(index);
@@ -156,6 +163,12 @@ struct ContainerLayout {
             if (flow) {
                 const auto next = basis + gap + length;
                 const bool full = cap && i - line.first >= usize(cap);
+                if (output && upper && !grid && !full && i != line.first) {
+                    if (next <= *upper)
+                        output->lower = rstd::cmp::max(output->lower, next);
+                    else if (!output->upper || next < output->upper)
+                        output->upper = next;
+                }
                 if (i != line.first && (full || (!grid && upper && next > *upper))) {
                     auto done = finish(i);
                     if (!done)

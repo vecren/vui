@@ -43,6 +43,8 @@ struct FlowLine {
 struct FlowMeasurement {
     Vec<FlowLine> lines;
     unsigned columns {};
+    // Main-axis thresholds from the measured item bases. Zero means no candidate.
+    Scalar lower {}, upper {};
 };
 struct FlowOptions {
     Scalar line_gap {};
