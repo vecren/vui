@@ -148,22 +148,22 @@ struct FormulaPaint {
     math::Layout layout;
     Color color;
     Scalar scale;
-    void draw(Canvas &canvas, Point origin) const {
+    void draw(Canvas &canvas, Point origin, Color ink) const {
         canvas.save();
         canvas.transform({ scale, 0, 0, scale, origin.x, origin.y });
         for (const auto &run : layout.runs) {
             const Point at { run.origin.x, run.origin.y };
             if (run.scale_y == 1) {
-                canvas.text(TextLayout(run.text), at, color);
+                canvas.text(TextLayout(run.text), at, ink);
             } else {
                 canvas.save();
                 canvas.transform({ 1, 0, 0, run.scale_y, at.x, at.y });
-                canvas.text(TextLayout(run.text), {}, color);
+                canvas.text(TextLayout(run.text), {}, ink);
                 canvas.restore();
             }
         }
         for (auto line : layout.rules)
-            canvas.fill(Shape::rectangle({ line.x, line.y, line.width, line.height }), color);
+            canvas.fill(Shape::rectangle({ line.x, line.y, line.width, line.height }), ink);
         canvas.restore();
     }
 };

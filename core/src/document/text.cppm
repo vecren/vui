@@ -41,7 +41,7 @@ struct DocumentTextContent {
     TextBoundaries boundaries;
     TextLinks links;
     TextLinkProjection link_projection;
-    Serial links_revision {};
+    Serial source_revision {}, links_revision {};
 
     auto current_links_revision() const -> Serial { return links.spans().is_empty() ? Serial {} : links_revision; }
 

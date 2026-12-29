@@ -24,11 +24,19 @@ struct VisibleTextLink {
 };
 
 class TextLinkProjection {
-    using Data = rstd::sync::Arc<Vec<VisibleTextLink>>;
-    Option<Data> data_;
+  public:
+    using HitTest = Box<rstd::dyn<rstd::Fn<Option<Serial>(Point)>>, rstd::alloc::SharedAllocator>;
+
+  private:
+    struct Data {
+        Vec<VisibleTextLink> links;
+        Option<HitTest> hit_test;
+    };
+    using Storage = rstd::sync::Arc<Data>;
+    Option<Storage> data_;
     bool selectable_ {};
-    explicit TextLinkProjection(Vec<VisibleTextLink> links)
-        : data_(Some(Data::make_in(memory_allocator(MemoryKind::Text), rstd::move(links)))) {}
+    explicit TextLinkProjection(Vec<VisibleTextLink> links, Option<HitTest> hit_test = None())
+        : data_(Some(Storage::make_in(memory_allocator(MemoryKind::Text), Data { rstd::move(links), rstd::move(hit_test) }))) {}
     friend class TextLinks;
 
   public:
@@ -41,7 +49,9 @@ class TextLinkProjection {
         return *this;
     }
     auto selectable() const -> bool { return selectable_; }
-    static auto from_regions(Vec<VisibleTextLink> links, bool selectable = false) -> Result<TextLinkProjection, TextError> {
+    // A custom hit test owns the immutable layout for these regions and returns an occurrence ID.
+    static auto from_regions(Vec<VisibleTextLink> links, bool selectable = false, Option<HitTest> hit_test = None())
+        -> Result<TextLinkProjection, TextError> {
         rstd::collections::HashSet<Serial> ids;
         for (const auto &link : links) {
             if (link.boxes.is_empty() || !ids.insert(link.id))
@@ -50,15 +60,17 @@ class TextLinkProjection {
                 if (!box.bounds.valid() || !finite(box.baseline))
                     return Err(TextError::InvalidValue);
         }
-        auto projection = links.is_empty() ? TextLinkProjection {} : TextLinkProjection(rstd::move(links));
+        auto projection = links.is_empty() ? TextLinkProjection {} : TextLinkProjection(rstd::move(links), rstd::move(hit_test));
         projection.selectable_ = selectable;
         return Ok(rstd::move(projection));
     }
     auto links() const -> slice<VisibleTextLink> {
-        return data_ ? (*data_)->as_slice() : slice<VisibleTextLink> {};
+        return data_ ? (*data_)->links.as_slice() : slice<VisibleTextLink> {};
     }
-    // Coordinates are local to the text layout. Ambiguous overlapping links do not activate.
+    // Plain text rejects ambiguous overlaps. A layout with paint order can resolve them.
     auto hit(Point point) const -> Option<Serial> {
+        if (data_ && (*data_)->hit_test)
+            return (**(*data_)->hit_test)(point);
         Option<Serial> result;
         for (const auto &link : links()) {
             for (const auto &box : link.boxes) {
@@ -77,7 +89,8 @@ class TextLinkProjection {
             return false;
         if (!data_ || !other.data_)
             return !data_ && !other.data_;
-        return Data::ptr_eq(*data_, *other.data_) || links() == other.links();
+        return Storage::ptr_eq(*data_, *other.data_) ||
+               (!(*data_)->hit_test && !(*other.data_)->hit_test && links() == other.links());
     }
 };
 

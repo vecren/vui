@@ -35,7 +35,7 @@ struct Callback : BoundCallback {
 auto with_hover(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
 auto input_events(const Props &, cx::CompositionContext &) -> cx::Modifier;
 auto button_style(const Props &) -> ButtonStyle;
-auto clipboard(cx::Element, const Props &, cx::CompositionContext &, ClipboardWriteScope) -> cx::Element;
+auto clipboard(cx::Element, const Props &, cx::CompositionContext &, ClipboardScope) -> cx::Element;
 auto animated(const Props &, cx::CompositionContext &) -> cx::Element;
 }
 
@@ -174,7 +174,7 @@ auto button_style(const Props &props) -> ButtonStyle {
     return style;
 }
 
-auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &scope, ClipboardWriteScope write_scope) -> cx::Element {
+auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &scope, ClipboardScope write_scope) -> cx::Element {
     auto text = props.get("copyText"_str);
     auto report = !props.get("onCopyResult"_str).is_undefined();
     if (text.is_undefined()) {

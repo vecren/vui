@@ -17,6 +17,7 @@ export import :runtime;
 export import :compiler;
 export import :callables;
 export import :text_links;
+export import :selection;
 export import :locale;
 export import :movable;
 export import :lifecycle;

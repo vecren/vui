@@ -9,6 +9,10 @@ struct PaintDiagnostic {
     Option<RecordingError> recording;
     UiError error { UiError::PaintFailed };
 };
+enum class PaintPhase { Content,
+                        TextBackground };
+enum class PaintPasses { Content,
+                         TextBackgroundAndContent };
 class PaintContext {
     UiId id_;
     Size size_;
@@ -16,11 +20,13 @@ class PaintContext {
     bool repaint_ {};
     NodeStyle style_;
     Option<Transform> children_mapping_;
+    PaintPhase phase_;
 
   public:
     PaintContext(UiId id, Size size, DisplayListRecorder &recorder, NodeStyle style,
-                 Option<Transform> children_mapping = {})
-        : id_(id), size_(size), recorder_(recorder), style_(style), children_mapping_(children_mapping) {}
+                 Option<Transform> children_mapping = {}, PaintPhase phase = PaintPhase::Content)
+        : id_(id), size_(size), recorder_(recorder), style_(style), children_mapping_(children_mapping), phase_(phase) {}
+    auto phase() const -> PaintPhase { return phase_; }
     auto style() const -> const NodeStyle & { return style_; }
     auto id() const -> UiId { return id_; }
     auto size() const -> Size { return size_; }

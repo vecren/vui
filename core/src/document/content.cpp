@@ -219,7 +219,18 @@ auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorde
     auto child_space = chained ? node.modifier_content_transform.inverse() : None<Transform>();
     if (style.background.a > 0)
         recorder.rect({ 0, 0, size.width, size.height }, style.background, style.radius);
+    const auto paint = [&](PaintPhase phase) -> Option<UiError> {
+        PaintContext context(id, size, recorder, style, child_space, phase);
+        auto result = (*node.painter)->paint(context);
+        if (result.is_err())
+            return Some(result.unwrap_err());
+        repaint |= context.repaint_requested();
+        return None();
+    };
     if (node.text.is_some() && (*node.text)->layout.is_some()) {
+        if (node.painter && node.paint_passes == PaintPasses::TextBackgroundAndContent)
+            if (auto error = paint(PaintPhase::TextBackground))
+                return error;
         auto &text = **node.text;
         auto origin = text_origin(node);
         recorder.text(TextLayout(*text.layout), origin, text.color, text.effects, TextColors(text.colors), TextDecorations(text.decorations), TextInlineImages(text.inline_images));
@@ -247,12 +258,7 @@ auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorde
             recorder.rect(box, scene.placeholder);
     }
     if (node.painter.is_some()) {
-        PaintContext context(id, size, recorder, style, child_space);
-        auto result = (*node.painter)->paint(context);
-        if (result.is_err()) {
-            return Some(result.unwrap_err());
-        }
-        repaint |= context.repaint_requested();
+        return paint(PaintPhase::Content);
     } else if (node.kind != LayoutKind::Leaf && node.kind != LayoutKind::Text && node.kind != LayoutKind::Image &&
                node.kind != LayoutKind::Scene) {
         if (child_space.is_some())

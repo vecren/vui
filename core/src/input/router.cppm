@@ -35,8 +35,10 @@ struct Behavior {
     template <class T>
     using Funcs = rstd::TraitFuncs<&T::handle>;
 };
-enum class ClipboardWriteScope { Focus,
-                                 Source };
+enum class FocusReveal { BringIntoView,
+                         PreserveScroll };
+enum class ClipboardScope { Focus,
+                            Source };
 
 template <class T>
 struct ClipboardRequest {
@@ -90,8 +92,8 @@ class EventContext {
     auto focused_text_link() const -> Option<Serial>;
     auto activate_text_link(Serial id) -> bool;
     auto restart_text_input() -> Result<empty, InputError>;
-    auto request_clipboard(ClipboardRead read = ClipboardRead::Text) -> Result<ClipboardRequest<ClipEntry>, ClipboardError>;
-    auto request_clipboard_write(ref<str> text, ClipboardWriteScope scope = ClipboardWriteScope::Focus)
+    auto request_clipboard(ClipboardRead read = ClipboardRead::Text, ClipboardScope scope = ClipboardScope::Focus) -> Result<ClipboardRequest<ClipEntry>, ClipboardError>;
+    auto request_clipboard_write(ref<str> text, ClipboardScope scope = ClipboardScope::Focus)
         -> Result<ClipboardRequest<void>, ClipboardError>;
     template <class F>
     auto defer(F callback) -> Result<Serial, UiError> {
@@ -193,7 +195,8 @@ class EventRouter {
                              Release,
                              Focus,
                              RestartText,
-                             CancelSubtree };
+                             CancelSubtree,
+                             ControlAction };
     struct Command {
         CommandType type;
         Index pointer {};
@@ -296,7 +299,8 @@ class EventRouter {
         TextLinkActivation activate;
     };
     rstd::collections::HashMap<Index, TextLinkBinding> text_link_actions_;
-    Serial focus_revision_ {}, scope_restore_revision_ {};
+    Serial focus_revision_ {}, activation_ {};
+    FocusReveal focus_reveal_ { FocusReveal::BringIntoView };
     InputMode input_mode_ { InputMode::Keyboard };
     AutoClearFocusBehavior auto_clear_focus_ { AutoClearFocusBehavior::Default };
     ContextMenuTrigger context_menu_trigger_ { ContextMenuTrigger::Press };
@@ -407,7 +411,7 @@ class EventRouter {
         ClipboardRead read {};
     };
     Vec<ClipboardPending> clipboard_pending_;
-    auto clipboard_mount(UiId target, ClipboardWriteScope scope) -> Result<Serial, ClipboardError>;
+    auto clipboard_mount(UiId target, ClipboardScope scope) -> Result<Serial, ClipboardError>;
     void prune_clipboard();
     struct WheelPassThrough {
         UiId target;
@@ -488,7 +492,7 @@ class EventRouter {
         -> Result<empty, InputError>;
     void dispatch_text_cancelled(UiId client, CancelReason reason);
     void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost,
-                      FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {});
+                      FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {}, FocusReveal reveal = FocusReveal::BringIntoView);
     auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {},
                              FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {})
         -> Result<empty, InputError>;
@@ -792,10 +796,12 @@ class EventRouter {
         return Ok(empty {});
     }
     auto clear_clipboard() -> Result<empty, InputError>;
-    auto request_clipboard(UiId target, ClipboardRead read = ClipboardRead::Text)
+    // Deliver an accepted control action to its original mount after the current event.
+    auto request_control_action(UiId target, Serial mount, Serial action) -> Result<empty, InputError>;
+    auto request_clipboard(UiId target, ClipboardRead read = ClipboardRead::Text, ClipboardScope scope = ClipboardScope::Focus)
         -> Result<ClipboardRequest<ClipEntry>, ClipboardError>;
     auto request_clipboard_write(UiId target, Serial activation, ref<str> text,
-                                 ClipboardWriteScope scope = ClipboardWriteScope::Focus)
+                                 ClipboardScope scope = ClipboardScope::Focus)
         -> Result<ClipboardRequest<void>, ClipboardError>;
     auto native_capture(Index id, DeviceId device = 0) const -> NativeCaptureResult;
     template <class F>
@@ -969,6 +975,7 @@ class EventRouter {
     auto cancel_subtree(UiId root) -> Result<empty, InputError>;
     auto cancel_detached() -> Result<empty, InputError>;
     auto focus_revision() const -> Serial { return focus_revision_; }
+    auto focus_reveal() const -> FocusReveal { return focus_reveal_; }
     auto captured(Index id, DeviceId device = 0) const -> Option<UiId>;
     auto open_scope(UiId root, InputScopeOptions options, BindingGuard guard)
         -> Result<InputScopeRegistration, InputError>;

@@ -765,6 +765,9 @@ class UiDocument {
     auto text_fonts_changed() -> Result<empty, UiError>;
     auto text_fonts_revision() const -> Serial { return text_fonts_revision_; }
     auto default_text_line_size() -> Option<Size>;
+    auto supports_text_direction(TextDirection direction) const -> bool {
+        return text_service_ && (*text_service_)->supports_direction(direction);
+    }
     auto shape_text(TextRequest request) -> Result<TextLayout, UiError>;
     auto set_text(UiId id, ref<str> value) -> Result<empty, UiError>;
     auto set_text(UiId id, const TextBoundaries &value) -> Result<empty, UiError>;
@@ -780,6 +783,7 @@ class UiDocument {
     auto set_text_decorations(UiId id, TextDecorations decorations) -> Result<empty, UiError>;
     auto set_text_decorations(UiId id, slice<TextDecorationSpan> spans) -> Result<empty, UiError>;
     auto set_text_inline_images(UiId id, TextInlineImages images) -> Result<empty, UiError>;
+    auto text_revision(UiId id) const -> Result<Serial, UiError>;
     auto text_links_revision(UiId id) const -> Result<Serial, UiError>;
     auto text_layout(UiId id) -> Result<TextLayout, UiError>;
     auto text_placement(UiId id) -> Result<TextPlacement, UiError>;
@@ -978,12 +982,13 @@ class UiDocument {
   public:
     template <class T>
         requires rstd::Impled<T, Paint>
-    auto install_paint(UiId id, T painter) -> Result<empty, UiError> {
+    auto install_paint(UiId id, T painter, PaintPasses passes = PaintPasses::Content) -> Result<empty, UiError> {
         if (layout_active_ || painting_ || evaluating_ || editing_ || routing_)
             return Err(UiError::Routing);
         auto node = resolve(id);
         if (!node)
             return Err(UiError::InvalidId);
+        node->paint_passes = passes;
         node->painter = Some(detail::document_box<rstd::dyn<Paint>>(rstd::move(painter)));
         node->paint_binding = None();
         return invalidate_paint(id);
@@ -1008,18 +1013,18 @@ class UiDocument {
     }
     template <class T>
         requires rstd::Impled<T, Paint>
-    auto bind_paint(UiId id, rstd::rc::Weak<T> receiver) -> Result<Binding, UiError> {
-        return bind_paint_receiver(id, receiver, bindings_.make(receiver));
+    auto bind_paint(UiId id, rstd::rc::Weak<T> receiver, PaintPasses passes = PaintPasses::Content) -> Result<Binding, UiError> {
+        return bind_paint_receiver(id, receiver, bindings_.make(receiver), passes);
     }
     template <class T>
         requires rstd::Impled<T, Paint>
-    auto bind_paint(UiId id, BindingReceiver<T> &receiver) -> Result<Binding, UiError> {
-        return bind_paint_receiver(id, receiver.downgrade(), bindings_.make(receiver));
+    auto bind_paint(UiId id, BindingReceiver<T> &receiver, PaintPasses passes = PaintPasses::Content) -> Result<Binding, UiError> {
+        return bind_paint_receiver(id, receiver.downgrade(), bindings_.make(receiver), passes);
     }
 
   private:
     template <class T>
-    auto bind_paint_receiver(UiId id, rstd::rc::Weak<T> receiver, Binding binding) -> Result<Binding, UiError> {
+    auto bind_paint_receiver(UiId id, rstd::rc::Weak<T> receiver, Binding binding, PaintPasses passes) -> Result<Binding, UiError> {
         if (!binding.alive())
             return Err(UiError::Cancelled);
         struct Adapter {
@@ -1032,7 +1037,7 @@ class UiDocument {
                 return rstd::as<Paint>(*value->get()).paint(context);
             }
         };
-        auto result = install_paint(id, Adapter { rstd::move(receiver), binding.guard() });
+        auto result = install_paint(id, Adapter { rstd::move(receiver), binding.guard() }, passes);
         if (result.is_err())
             return Err(result.unwrap_err());
         resolve(id)->paint_binding = Some(binding.guard());

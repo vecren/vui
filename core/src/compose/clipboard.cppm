@@ -20,27 +20,32 @@ namespace {
 struct ClipboardButtonNode {
     String text;
     ClipboardWriteCompletion complete;
-    ClipboardWriteScope scope;
-    Option<Serial> pending;
+    ClipboardScope scope;
+    struct Pending {
+        Serial id;
+        ClipboardWriteCompletion complete;
+    };
+    Option<Pending> pending;
 
     void finish(Result<empty, ClipboardError> result) {
+        const auto callback = pending ? pending->complete : complete;
         pending = None();
-        const auto callback = complete;
         callback(rstd::move(result));
     }
 
     void click(EventContext &context, const ClickEvent &) {
+        pending = None();
         auto request = context.request_clipboard_write(text.as_str(), scope);
         if (!request)
             finish(Err(request.unwrap_err()));
         else if (request->result.is_pending())
-            pending = Some(request->id);
+            pending = Some(Pending { request->id, complete });
         else
             finish(Ok(empty {}));
     }
 
     void receipt(EventContext &, const RoutedEvent &event) {
-        if (pending != Some(Serial(event.input.clipboard_request)))
+        if (!pending || pending->id != event.input.clipboard_request)
             return;
         if (event.input.clipboard_error)
             finish(Err(*event.input.clipboard_error));
@@ -63,7 +68,7 @@ struct ClipboardButtonNode {
             return Ok(rstd::move(installed).unwrap());
         };
         bindings.push(rstd_try(bind(EventType::PointerDown, [](ClipboardButtonNode &state, EventContext &native, const RoutedEvent &event) {
-            if (state.scope == ClipboardWriteScope::Source && event.input.button == PointerButton::Primary)
+            if (state.scope == ClipboardScope::Source && event.input.button == PointerButton::Primary)
                 native.retain_focus_on_pointer_press();
         })));
         bindings.push(rstd_try(
@@ -72,7 +77,7 @@ struct ClipboardButtonNode {
                      state.receipt(native, event);
                  })));
         bindings.push(rstd_try(bind(EventType::FocusLost, [](ClipboardButtonNode &state, EventContext &, const RoutedEvent &) {
-            if (state.scope == ClipboardWriteScope::Focus && state.pending)
+            if (state.scope == ClipboardScope::Focus && state.pending)
                 state.finish(Err(ClipboardError::Unavailable));
         })));
         return Ok(EffectLease([bindings = rstd::move(bindings)]() mutable {
@@ -86,7 +91,7 @@ struct ClipboardButton {
     using Node = ClipboardButtonNode;
     String text;
     ClipboardWriteCompletion complete;
-    ClipboardWriteScope scope;
+    ClipboardScope scope;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { text.clone(), complete, scope }); }
 
@@ -104,7 +109,7 @@ struct ClipboardButton {
 
 // Decorates the existing Button node. Success denotes clipboard ownership, not a paste.
 export auto with_clipboard_write(Element button, String text, ClipboardWriteCompletion complete,
-                                 ClipboardWriteScope scope = ClipboardWriteScope::Source) -> Element {
+                                 ClipboardScope scope = ClipboardScope::Source) -> Element {
     return rstd::move(button).behavior(ClipboardButton { rstd::move(text), rstd::move(complete), scope });
 }
 } // namespace vui::compose

@@ -14,7 +14,10 @@ export namespace vui {
 // Keep the shaped paragraph in veccss::Layout so measuring and painting use the same glyphs.
 struct CssTextBackend {
     UiDocument &document;
-    bool preserve_generic_families {};
+};
+struct CssTextSelection {
+    veccss::TextBoundary anchor, cursor;
+    Color highlight;
 };
 struct CssPaintSink {
     using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
@@ -32,7 +35,7 @@ struct CssPaintSink {
     LayerColorSpace text_blend_space { LayerColorSpace::LinearRgb };
     void paint(const veccss::Layout &layout, Option<veccss::Rect> viewport = {},
                Option<ref<veccss::Layout::FramePaint>> frames = {},
-               Option<ref<veccss::Layout::BorderPaint>> borders = {}) const;
+               Option<ref<veccss::Layout::BorderPaint>> borders = {}, Option<CssTextSelection> selection = {}) const;
 };
 
 enum class RichTextError { InvalidInput,
@@ -66,40 +69,6 @@ struct RichTextLink {
 using RichTextLinkAction = compose::Action<void(const RichTextLink &)>;
 using RichTextImageResolver = compose::Action<Option<ImageData>(ref<str>)>;
 
-namespace rich_text_detail {
-struct ReadSelection;
-}
-
-// Share a region between nodes whose context menus should keep the same selection.
-class SelectionRegion {
-    friend struct rich_text_detail::ReadSelection;
-    Signal<void()> repaint_;
-};
-
-// Share one group between independently selectable regions in a window.
-class SelectionGroup {
-    rstd::rc::Weak<rich_text_detail::ReadSelection> current_;
-    friend struct rich_text_detail::ReadSelection;
-
-  public:
-    void clear();
-    auto select_paragraph() -> bool;
-    auto selected() const -> bool;
-    auto retain_for_menu(const SelectionRegion &region) -> Option<String>;
-};
-
-struct ReadSelectionOptions {
-    rstd::rc::Rc<SelectionGroup> group;
-    Color highlight;
-    compose::OptionalAction<void(Point, const String &, const String &)> on_context;
-    compose::OptionalAction<void(bool)> on_copy;
-    // Without a region the pointer must hit selected text.
-    rstd::rc::Rc<SelectionRegion> region;
-    // The document owns reading order and any blocks outside the mounted viewport.
-    compose::OptionalAction<String()> region_text;
-    compose::OptionalAction<void(Point, const String &, const String &)> on_formula;
-};
-
 struct InlineTextPlaceholder {
     Scalar width, height;
     // Distance from the top to the text baseline, in the same unit as height.
@@ -120,6 +89,7 @@ struct RichTextOptions {
     // Resolve <span data-vui-inline="id">alternate text</span> during composition.
     // A missing ID keeps the original span. Each match gets its own content scope.
     compose::OptionalAction<Option<InlineTextContent>(ref<str>)> inline_content;
+    compose::OptionalAction<void(Point, const String &, const String &)> on_formula;
 };
 
 }
@@ -138,8 +108,6 @@ struct Impl<veccss::PaintSink, vui::CssPaintSink> : ImplBase<vui::CssPaintSink> 
 }
 
 export namespace vui::compose {
-
-auto selectable_text(UiTextValue value, const ReadSelectionOptions &options, source_location source = source_location::current()) -> Element;
 
 // The parent or the element's style supplies a finite width for document layout.
 auto rich_text(RichTextDocument document, const RichTextOptions &options = {},

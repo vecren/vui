@@ -68,25 +68,29 @@ class TextFieldLines {
 enum class TextFieldCommand { Cut,
                               Copy,
                               Paste,
-                              SelectAll,
-                              DeleteSelection };
+                              SelectAll };
 
 class TextFieldMenu {
     struct Request {
+        UiSession &session;
+        UiId target;
+        Serial mount;
         state::Version version;
-        Option<TextFieldCommand> command;
         bool opening;
+        Serial ticket { new_session() };
+        bool closed {};
+        Option<TextFieldCommand> command;
     };
     rstd::rc::Weak<Request> pending_;
     friend class TextFieldState;
+    auto finish(Option<TextFieldCommand> command) const -> bool;
 
   public:
     Point position;
-    // The menu button owns the clipboard activation. Commit deletion only after a successful write.
-    Rc<String> copy_text;
-    bool paste {}, select_all {};
-    // Choose once, then dismiss the modal menu. The field runs the command on focus restoration.
+    bool copy {}, cut {}, paste {}, select_all {};
+    // True means accepted. Clipboard completion belongs to the original editor.
     auto choose(TextFieldCommand command) const -> bool;
+    auto cancel() const -> bool { return finish(None()); }
 };
 
 class TextFieldState {
@@ -139,13 +143,17 @@ class TextFieldState {
     Option<Point> drag_position_;
     Rc<SelectionScroll> selection_scroll_;
     bool selection_scroll_pending_ {};
-    Option<Serial> paste_request_;
-    Option<state::Version> paste_version_;
-    Option<Serial> write_request_;
-    Option<state::Version> write_version_;
-    bool write_cut_ {};
+    struct Transfer {
+        Serial request;
+        state::Version version;
+        TextFieldCommand command;
+        ClipboardScope scope;
+    };
+    Option<Transfer> paste_, write_;
     Rc<TextFieldMenu::Request> menu_;
-    void run_command(EventContext &context, TextFieldCommand command, const TextEditState &value);
+    bool restore_selection_ {};
+    friend class TextFieldMenu;
+    void run_command(EventContext &context, TextFieldCommand command, const TextEditState &value, ClipboardScope scope = ClipboardScope::Focus);
     Option<TextFieldError> error_;
     Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_, edited_;
     Signal<void(EventContext &, const ClipboardImage &)> image_pasted_;

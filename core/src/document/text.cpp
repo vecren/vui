@@ -128,6 +128,7 @@ auto UiDocument::write_text(UiId id, Node &node, String value, TextBoundaries bo
     if (text.value.as_str() == value.as_str() && (!boundaries.present() || boundaries == text.boundaries))
         return false;
     if (text.value.as_str() != value.as_str()) {
+        ++text.source_revision;
         text.colors = {};
         text.decorations = {};
         text.inline_images = {};
@@ -417,6 +418,15 @@ auto UiDocument::set_text_inline_images(UiId id, TextInlineImages images) -> Res
             changed(false, Some(id));
     }
     return Ok(empty {});
+}
+
+auto UiDocument::text_revision(UiId id) const -> Result<Serial, UiError> {
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!node->text)
+        return Err(UiError::InvalidValue);
+    return Ok(Serial((*node->text)->source_revision));
 }
 
 auto UiDocument::text_links_revision(UiId id) const -> Result<Serial, UiError> {

@@ -227,11 +227,15 @@ auto NativeProps::basic_text_field(compose::CompositionContext &scope, compose::
                         });
                         define(name, fn.get());
                     };
-                    if (menu.copy_text.get()) {
-                        define("copyText"_str, vecjs::text(vm.realm, menu.copy_text->as_str()));
-                        if (menu.paste)
-                            action("cutAfterCopy"_str, TextFieldCommand::DeleteSelection);
-                    }
+                    auto cancel = detail::host(vm, "cancel"_str, 0, [menu](detail::Engine &, slice<vecjs::Value>) {
+                        detail::require_action();
+                        return vecjs::Value::boolean(menu.cancel());
+                    });
+                    define("cancel"_str, cancel.get());
+                    if (menu.copy)
+                        action("copy"_str, TextFieldCommand::Copy);
+                    if (menu.cut)
+                        action("cut"_str, TextFieldCommand::Cut);
                     if (menu.paste)
                         action("paste"_str, TextFieldCommand::Paste);
                     if (menu.select_all)

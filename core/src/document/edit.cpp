@@ -174,6 +174,7 @@ auto UiDocument::stage_text(Node &node, const UiEditBatch::Entry &entry) -> Resu
             text->font_spans = TextFontSpans(old.font_spans);
             text->links = old.links;
         }
+        text->source_revision = old.source_revision + Serial(changed_value);
         text->links_revision = old.links_revision;
         if (old.links != text->links)
             text->advance_links_revision();

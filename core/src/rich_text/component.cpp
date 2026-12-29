@@ -32,7 +32,7 @@ struct RichTextDocument::Data {
     Serial revision;
     HashMap<veccss::NodeId, rich_text_detail::Formula> formulas;
     struct InlineSpan {
-        veccss::NodeId id;
+        veccss::NodeId id, text_node;
         ref<str> name, alternate;
     };
     Vec<InlineSpan> inline_spans;
@@ -50,7 +50,7 @@ struct RichTextDocument::Data {
         for (auto parent = node.parent; parent != veccss::no_node; parent = tree.node(parent).parent)
             if (styles[usize(parent)].display == veccss::Display::None)
                 return;
-        inline_spans.push({ id, *name, child.text.as_str() });
+        inline_spans.push({ id, node.children[usize()], *name, child.text.as_str() });
     }
 
     Data(veccss::Document tree, Vec<veccss::ComputedStyle> styles, Serial revision)
@@ -399,24 +399,7 @@ auto glyph_shadows(const veccss::TextRequest &request, veccss::ParagraphLayout &
     return shadows;
 }
 
-struct Replacement {
-    TextRange range;
-    veccss::NodeId id;
-    String text;
-};
-using Replacements = Option<Arc<Vec<Replacement>>>;
-
-struct Paragraph {
-    TextLayout layout;
-    Color base;
-    TextColors colors;
-    TextDecorations decorations;
-    TextInlineImages inline_images;
-    MemoryVector<GlyphShadow> shadows;
-    Replacements replacements;
-};
-
-auto for_text_boxes(const TextLayout &layout, veccss::TextRange range, bool use_font_metrics, auto visit) -> bool {
+auto for_text_boxes(const TextLayout &layout, veccss::TextRange range, bool use_font_metrics, auto visit, Option<TextRange> paint = {}) -> bool {
     const auto append = [&](const auto &box) {
         auto rect = css_rect(box.bounds);
         Scalar hanging_right {};
@@ -430,7 +413,7 @@ auto for_text_boxes(const TextLayout &layout, veccss::TextRange range, bool use_
         }
         visit(rect, hanging_right);
     };
-    auto boxes = layout.range_boxes({ range.begin, range.end });
+    auto boxes = layout.range_boxes({ range.begin, range.end }, paint);
     if (!boxes)
         return false;
     for (const auto &box : *boxes)
@@ -443,39 +426,82 @@ auto for_text_boxes(const TextLayout &layout, veccss::TextRange range, bool use_
     return true;
 }
 
-auto text_range_boxes(const veccss::ParagraphLayout &line, veccss::TextRange range) -> Vec<veccss::Rect> {
+auto text_range_boxes(const TextLayout &layout, veccss::TextRange range, bool use_font_metrics, Option<TextRange> paint = {}) -> Vec<veccss::Rect> {
     Vec<veccss::Rect> result;
-    if (!line.data)
+    if (range.begin > range.end)
         return result;
-    const auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref());
-    if (!paragraph)
-        return result;
-    const auto &layout = (*paragraph)->layout;
     const auto start = layout.boundaries().snap(range.begin, TextBoundaryBias::Before);
     const auto end = layout.boundaries().snap(range.end, TextBoundaryBias::After);
     if (start && end)
-        for_text_boxes(layout, { *start, *end }, true, [&](veccss::Rect rect, Scalar) {
+        for_text_boxes(layout, { *start, *end }, use_font_metrics, [&](veccss::Rect rect, Scalar) {
             result.push(rstd::move(rect));
-        });
+        },
+                       paint);
     return result;
 }
 
+auto text_caret_box(const TextLayout &layout, veccss::Index at) -> Option<veccss::Rect> {
+    if (auto index = layout.boundaries().snap(at, TextBoundaryBias::After))
+        if (auto caret = layout.caret(*index))
+            return Some(css_rect(caret->bounds));
+    return None();
+}
+
+struct Paragraph {
+    TextLayout layout;
+    Color base;
+    TextColors colors;
+    TextDecorations decorations;
+    TextInlineImages inline_images;
+    MemoryVector<GlyphShadow> shadows;
+    Option<TextLayout> full;
+
+    auto logical() const -> const TextLayout & {
+        return full ? *full : layout;
+    }
+    auto hit_test(veccss::Point point) const -> Option<veccss::ParagraphHit> {
+        if (auto hit = logical().hit_grapheme({ point.x, point.y }))
+            return Some(veccss::ParagraphHit { hit->byte_index, hit->inside });
+        return None();
+    }
+    auto word(veccss::Index at) const -> Option<veccss::TextRange> {
+        if (auto span = logical().boundaries().word_at(at))
+            return Some(veccss::TextRange { span->range.start, span->range.end });
+        return None();
+    }
+    auto range_boxes(veccss::TextRange range) const -> Vec<veccss::Rect> {
+        return text_range_boxes(logical(), range, true);
+    }
+    auto caret_box(veccss::Index at) const -> Option<veccss::Rect> {
+        return text_caret_box(logical(), at);
+    }
+    auto highlight_boxes(veccss::HighlightQuery query) const -> Vec<veccss::Rect> {
+        const auto range = query.selection;
+        if (range.begin == range.end)
+            return {};
+        if (auto hidden = layout.hidden_range(); hidden && range.begin >= hidden->start)
+            return {};
+        Option<TextRange> paint;
+        if (query.paint)
+            paint = Some(TextRange { query.paint->begin, query.paint->end });
+        return text_range_boxes(layout, range, false, paint);
+    }
+    auto paragraph_range(veccss::Index at) const -> Option<veccss::TextRange> {
+        if (auto span = hard_line_range(logical(), at))
+            return Some(veccss::TextRange { span->start, span->end });
+        return None();
+    }
+};
+
 struct TextAdapter {
     UiDocument &document;
-    bool preserve_generic_families;
 
     auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
         auto allocator = memory_allocator(MemoryKind::Text);
         MemoryVector<vectext::TextFontSpan> fonts { allocator.clone() };
         MemoryVector<TextColorSpan> colors { allocator.clone() };
         MemoryVector<TextDecorationSpan> decorations { allocator.clone() };
-        const auto family = [this](const veccss::TextStyle &style) {
-            if (preserve_generic_families && !style.font_family->is_empty())
-                return style.font_family;
-            if (style.font_family == "serif"_str)
-                return "Times New Roman"_str;
-            if (style.font_family == "sans-serif"_str)
-                return "Arial"_str;
+        const auto family = [](const veccss::TextStyle &style) {
             return style.font_family->is_empty() ? "sans"_str : style.font_family;
         };
         const auto base_family = family(request.style);
@@ -571,10 +597,12 @@ struct TextAdapter {
             }
             image_indices.push(static_cast<veccss::Index>(image_index.to_primitive()));
             const auto &image = request.images[image_index++];
-            const auto ascent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .6
-                                                                                      : rstd::cmp::max(0., rstd::cmp::min(image.size.height, image.ascent()));
-            const auto descent = image.size.height - ascent;
-            objects.push({ { image.range.begin, image.range.end }, image.size.width, ascent, descent, { 0, -ascent, image.size.width, image.size.height } });
+            using Alignment = vectext::TextInlineAlignment;
+            const auto alignment = image.vertical_align == veccss::VerticalAlign::Top      ? Alignment::LineTop
+                                   : image.vertical_align == veccss::VerticalAlign::Bottom ? Alignment::LineBottom
+                                                                                           : Alignment::Baseline;
+            const auto box = image.metrics();
+            objects.push({ .range = { image.range.begin, image.range.end }, .advance = image.size.width, .ascent = box.above, .descent = box.below, .ink = { 0, box.offset, image.size.width, image.size.height }, .alignment = alignment });
         }
         auto font_spans = vectext::TextFontSpans::create(request.text, fonts.as_slice());
         auto text_colors = TextColors::create(request.text, colors.as_slice());
@@ -589,12 +617,16 @@ struct TextAdapter {
         MemoryVector<vectext::TextLineBand> line_bands { allocator.clone() };
         for (const auto &band : request.line_bands)
             line_bands.push({ band.bottom, band.left, band.right });
+        const auto direction = request.direction == veccss::Direction::Rtl   ? TextDirection::RightToLeft
+                               : request.direction == veccss::Direction::Ltr ? TextDirection::LeftToRight
+                                                                             : TextDirection::Auto;
         TextRequest shape {
             .text = request.text,
             .family = base_family,
             .language = request.language,
             .size = request.style.font_size,
             .width = width,
+            .direction = document.supports_text_direction(direction) ? direction : TextDirection::Auto,
             .wrap = unwrapped ? TextWrap::None : request.emergency_wrap() ? TextWrap::WordOrCharacter
                                                                           : TextWrap::Word,
             .italic = request.style.italic,
@@ -605,9 +637,9 @@ struct TextAdapter {
             .character_spacing = request.style.letter_spacing,
             .spacing = { .policy = vectext::TextSpacingPolicy::Web },
             .line_metrics = request.primary_font_metrics ? vectext::TextLineMetrics::RoundedPrimaryFont : vectext::TextLineMetrics::RoundedFonts,
-            .line_advance = request.line_height > 0 && request.images.is_empty()
-                                ? vectext::TextLineAdvance::ExactHeight
-                                : vectext::TextLineAdvance::LineBox,
+            .line_advance = request.line_height <= 0    ? vectext::TextLineAdvance::LineBox
+                            : request.images.is_empty() ? vectext::TextLineAdvance::ExactHeight
+                                                        : vectext::TextLineAdvance::Strut,
             .variations = settings(variations, request.style.font_variations),
             .variation_mode = vectext::FontVariationMode::MatchAxes,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
@@ -641,7 +673,9 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
-        result.range_boxes = text_range_boxes;
+        if (request.intrinsic)
+            result.ink = Some(css_rect(layout.ink_bounds()));
+        result.bind_geometry<Paragraph>();
         const auto widths = layout.primary_widths();
         result.average_char_width = widths.average;
         result.max_char_width = widths.maximum;
@@ -651,30 +685,10 @@ struct TextAdapter {
             result.last_baseline = Some(veccss::Scalar(line.baseline));
             result.last_line = Some(veccss::Rect { line.logical.x, line.logical.y, line.logical.width, line.logical.height });
         }
-        result.hit = [](const veccss::ParagraphLayout &line, veccss::Point point) -> Option<veccss::Index> {
-            if (line.data) {
-                if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref())) {
-                    if (auto hit = (*paragraph)->layout.hit_grapheme({ point.x, point.y }))
-                        return Some(veccss::Index(hit->byte_index));
-                }
-            }
-            return None();
-        };
-        result.word = [](const veccss::ParagraphLayout &line, veccss::Index at) -> Option<veccss::TextRange> {
-            if (line.data)
-                if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref()))
-                    if (auto word = (*paragraph)->layout.boundaries().word_at(at))
-                        return Some(veccss::TextRange { word->range.start, word->range.end });
-            return None();
-        };
         if (request.editable) {
-            auto cursor = layout.boundaries().snap(request.cursor, TextBoundaryBias::After);
-            if (!cursor)
+            result.caret = text_caret_box(layout, request.cursor);
+            if (!result.caret)
                 return Err(veccss::Error::Backend);
-            const auto caret = layout.caret(*cursor);
-            if (!caret)
-                return Err(veccss::Error::Backend);
-            result.caret = Some(css_rect(caret->bounds));
             if (request.selection.begin != request.selection.end) {
                 auto boxes = layout.range_boxes({ request.selection.begin, request.selection.end });
                 if (!boxes)
@@ -699,7 +713,7 @@ struct TextAdapter {
         };
         if (!append_boxes(request.links, result.links, false) || !append_boxes(request.inlines, result.inlines, true))
             return Err(veccss::Error::Backend);
-        // Scroll extents and inline boxes describe the full line even when its paint is elided.
+        Option<TextLayout> full;
         if (ellipsis && layout.lines().len() == usize(1) && layout.lines()[usize()].logical.width > request.width) {
             shape.max_lines = 1;
             shape.overflow = vectext::TextOverflow::EllipsisIfSuffixExceedsWidth;
@@ -707,21 +721,16 @@ struct TextAdapter {
             auto visible = document.shape_text(rstd::move(shape));
             if (!visible)
                 return Err(veccss::Error::Backend);
-            if (!visible->lines().is_empty() && visible->lines()[usize()].byte_end > 0)
+            // CSS clips the first character when it cannot fit alongside the marker.
+            if (!visible->lines().is_empty() && visible->lines()[usize()].byte_end > 0) {
+                full = Some(rstd::move(layout));
                 layout = visible.unwrap();
+            }
         }
-        Vec<Replacement> values;
-        for (const auto &image : request.images)
-            if (image.replacement)
-                values.push({ { image.range.begin, image.range.end }, image.id, String::make(image.source) });
-        Replacements replacements;
-        if (!values.is_empty())
-            replacements = Some(Arc<Vec<Replacement>>::make_in(allocator.clone(), rstd::move(values)));
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(replacements) }));
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(full) }));
         return Ok(rstd::move(result));
     }
 };
-
 }
 
 namespace vui::rich_text_detail {
@@ -751,31 +760,66 @@ struct TextBatch {
     }
 };
 
-void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragraph, veccss::Point point, const TextBatch *batch = nullptr) {
-    if (!paragraph.data)
+void apply_transform(Canvas &canvas, const veccss::BoxTransform &mapping) {
+    const auto &m = mapping.linear;
+    canvas.transform({ m.a, m.b, m.c, m.d, mapping.offset.x, mapping.offset.y });
+}
+
+void apply_clip(Canvas &canvas, const veccss::RoundedClip &clip) {
+    if (!clip.mapping.identity())
+        apply_transform(canvas, clip.mapping);
+    clip_box(canvas, clip);
+    if (!clip.mapping.identity())
+        apply_transform(canvas, clip.mapping.inverse());
+}
+
+void draw_glyphs(Canvas &canvas, const Paragraph &data, Point point, Option<TextRange> range, Color color, TextEffects effects = {},
+                 TextColors colors = {}, TextDecorations decorations = {}) {
+    // Mask and shadow runs must keep the same inline slots as their shaped layout.
+    canvas.text(TextLayout(data.layout), point, color, effects, rstd::move(colors), rstd::move(decorations), TextInlineImages(data.inline_images), range);
+}
+
+void paint_paragraph(const CssPaintSink &sink, const Paragraph &data, Point point, bool grouped, Option<TextRange> range) {
+    auto &canvas = sink.canvas;
+    for (const auto &shadow : data.shadows) {
+        const bool composite = shadow.sigma > 0 || shadow.color.a < 1;
+        if (composite)
+            canvas.save_layer({ .filter = blur_filter(shadow.sigma), .blend_space = vui::LayerColorSpace::Srgb });
+        constexpr vui::Color clear { 0, 0, 0, 0 };
+        if (shadow.spans.spans().is_empty())
+            draw_glyphs(canvas, data, point, range, clear, { .shadow_offset = shadow.offset, .shadow_color = shadow.color });
+        else
+            draw_glyphs(canvas, data, { point.x + shadow.offset.x, point.y + shadow.offset.y }, range, clear, {}, TextColors(shadow.spans));
+        if (composite)
+            canvas.restore();
+    }
+    bool composite = sink.text_blend_space == vui::LayerColorSpace::Srgb || translucent(data.base);
+    for (const auto &span : data.colors.spans())
+        composite |= translucent(span.color);
+    paint_color(canvas, composite && !grouped, [&] {
+        draw_glyphs(canvas, data, point, range, data.base, {}, TextColors(data.colors), TextDecorations(data.decorations));
+    });
+}
+
+void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragraph, veccss::Point point, const TextBatch *batch = nullptr, Option<TextRange> range = {}) {
+    if (!paragraph.data || paragraph.paint_opacity <= 0)
         return;
     auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
-    if (!data) {
-        if (auto formula = rstd::any::downcast_ref<FormulaPaint>(paragraph.data->deref())) {
-            if (batch)
-                batch->finish();
-            (*formula)->draw(sink.canvas, { point.x, point.y });
-        }
-        return;
-    }
     auto &canvas = sink.canvas;
-    bool grouped = false;
-    if (batch) {
-        if (!paragraph.glyph_mask && paragraph.paint_scale == 1 && (*data)->shadows.is_empty() &&
-            (*data)->inline_images.images().is_empty() && (*data)->decorations.spans().is_empty()) {
-            const auto ink = (*data)->layout.ink_bounds();
-            batch->include({ point.x + ink.x, point.y + ink.y, ink.width, ink.height });
-            grouped = true;
-        } else
-            batch->finish();
-    }
     const auto scale = paragraph.paint_scale;
-    if (paragraph.clip || scale != 1)
+    const bool layer = paragraph.paint_opacity < 1;
+    const bool scoped = layer || paragraph.clip || scale != 1;
+    const bool grouped = batch && data && !scoped && !paragraph.glyph_mask && (*data)->shadows.is_empty() &&
+                         (*data)->inline_images.images().is_empty() && (*data)->decorations.spans().is_empty();
+    if (grouped) {
+        const auto ink = (*data)->layout.ink_bounds();
+        batch->include({ point.x + ink.x, point.y + ink.y, ink.width, ink.height });
+    } else if (batch)
+        batch->finish();
+
+    if (layer)
+        canvas.save_layer({ .opacity = static_cast<float>(paragraph.paint_opacity), .blend_space = LayerColorSpace::Srgb });
+    else if (scoped)
         canvas.save();
     if (scale != 1) {
         canvas.transform({ scale, 0, 0, scale, point.x, point.y });
@@ -785,33 +829,23 @@ void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragra
         auto clip = canvas_rect(*paragraph.clip);
         clip.x += point.x;
         clip.y += point.y;
-        canvas.clip(vui::Shape::rectangle(clip));
+        canvas.clip(Shape::rectangle(clip));
     }
-    if (paragraph.glyph_mask) {
-        canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, vui::Color { 1, 1, 1, 1 });
-        if (paragraph.clip || scale != 1)
-            canvas.restore();
-        return;
-    }
-    for (const auto &shadow : (*data)->shadows) {
-        const bool composite = shadow.sigma > 0 || shadow.color.a < 1;
-        if (composite)
-            canvas.save_layer({ .filter = blur_filter(shadow.sigma), .blend_space = vui::LayerColorSpace::Srgb });
-        constexpr vui::Color clear { 0, 0, 0, 0 };
-        if (shadow.spans.spans().is_empty())
-            canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, clear, { .shadow_offset = shadow.offset, .shadow_color = shadow.color });
+    constexpr Color mask { 1, 1, 1, 1 };
+    const Point origin { point.x, point.y };
+    if (data) {
+        if (paragraph.glyph_mask)
+            draw_glyphs(canvas, **data, origin, range, mask);
         else
-            canvas.text(vui::TextLayout((*data)->layout), { point.x + shadow.offset.x, point.y + shadow.offset.y }, clear, {}, vui::TextColors(shadow.spans));
-        if (composite)
-            canvas.restore();
+            paint_paragraph(sink, **data, origin, grouped, range);
+    } else if (auto formula = rstd::any::downcast_ref<FormulaPaint>(paragraph.data->deref())) {
+        const auto ink = paragraph.glyph_mask ? mask : (*formula)->color;
+        const bool composite = !paragraph.glyph_mask && (sink.text_blend_space == LayerColorSpace::Srgb || translucent(ink));
+        paint_color(canvas, composite, [&] {
+            (*formula)->draw(canvas, origin, ink);
+        });
     }
-    bool composite = sink.text_blend_space == vui::LayerColorSpace::Srgb || translucent((*data)->base);
-    for (const auto &span : (*data)->colors.spans())
-        composite |= translucent(span.color);
-    paint_color(canvas, composite && !grouped, [&] {
-        canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
-    });
-    if (paragraph.clip || scale != 1)
+    if (scoped)
         canvas.restore();
 }
 
@@ -840,7 +874,7 @@ struct Impl<veccss::PaintSink, vui::rich_text_detail::PaintPass> : ImplBase<vui:
 
 void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect> viewport,
                               Option<ref<veccss::Layout::FramePaint>> frames,
-                              Option<ref<veccss::Layout::BorderPaint>> borders) const {
+                              Option<ref<veccss::Layout::BorderPaint>> borders, Option<CssTextSelection> selection) const {
     rich_text_detail::TextBatch batch { canvas };
     const auto frame = [&](veccss::NodeHandle node, veccss::Rect rect, veccss::Rect clip, veccss::Scalar opacity) {
         batch.finish();
@@ -873,25 +907,17 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         local.a == 1 && local.b == 0 && local.c == 0 && local.d == 1)
         snap_background = Some(veccss::Layout::SnapBackground::from_ref(snap).as_ref());
     using Clips = veccss::Layout::ClipPaint;
-    const auto transform = [&](const veccss::BoxTransform &mapping) {
-        const auto &m = mapping.linear;
-        canvas.transform({ m.a, m.b, m.c, m.d, mapping.offset.x, mapping.offset.y });
-    };
     const auto push_transform = [&](const veccss::BoxTransform &mapping, Option<veccss::Rect> clip) {
         batch.finish();
         canvas.save();
         if (clip)
             canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*clip)));
-        transform(mapping);
+        rich_text_detail::apply_transform(canvas, mapping);
     };
     const auto push = [&](const veccss::RoundedClip &clip) {
         batch.finish();
         canvas.save();
-        if (!clip.mapping.identity())
-            transform(clip.mapping);
-        rich_text_detail::clip_box(canvas, clip);
-        if (!clip.mapping.identity())
-            transform(clip.mapping.inverse());
+        rich_text_detail::apply_clip(canvas, clip);
     };
     const auto pop = [&] {
         batch.finish();
@@ -910,6 +936,10 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
             canvas.restore();
             break;
         }
+    };
+    const auto push_opacity = [&](veccss::Scalar opacity) {
+        batch.finish();
+        canvas.save_layer({ .opacity = static_cast<float>(opacity), .blend_space = LayerColorSpace::Srgb });
     };
     const auto push_filter = [&](const veccss::PaintedFilters &filters) {
         batch.finish();
@@ -944,9 +974,32 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     auto batched = dyn<veccss::PaintSink>::from_ref(pass);
     auto sink = text_blend_space == LayerColorSpace::Srgb ? batched.as_ref() : delegate.as_ref();
     Clips clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref(), Some(Clips::PushTransform::from_ref(push_transform).as_ref()) };
-    using Filters = veccss::Layout::FilterPaint;
-    Filters filters { Filters::Push::from_ref(push_filter).as_ref(), Filters::Pop::from_ref(pop_filter).as_ref() };
-    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(clips), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()), Some(filters));
+    using Layout = veccss::Layout;
+    const auto background = [&](veccss::Rect box, veccss::Scalar opacity) {
+        batch.finish();
+        canvas.rect(rich_text_detail::canvas_rect(box), selection->highlight.opacity(static_cast<float>(opacity)), 2);
+    };
+    const auto text_range = [&](const veccss::ParagraphLayout &line, veccss::Point point, veccss::TextRange range) {
+        rich_text_detail::paint_text(*this, line, point, text_blend_space == LayerColorSpace::Srgb ? &batch : nullptr, Some(TextRange { range.begin, range.end }));
+    };
+    Option<Layout::TextSelectionPaint> selected;
+    if (selection)
+        selected = Some(Layout::TextSelectionPaint { selection->anchor, selection->cursor, Layout::TextSelectionPaint::Fill::from_ref(background).as_ref() });
+    layout.paint(Layout::PaintOptions {
+        .sink = sink,
+        .viewport = viewport,
+        .frames = frames ? Some(Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<Layout::FramePaint>>(),
+        .borders = Some(Layout::BorderPaint::from_ref(border).as_ref()),
+        .clips = Some(clips),
+        .masks = Some(Layout::MaskPaint::from_ref(mask).as_ref()),
+        .snap_background = snap_background,
+        .shadows = Some(Layout::ShadowPaint::from_ref(shadow).as_ref()),
+        .backdrops = Some(Layout::BackdropPaint::from_ref(backdrop).as_ref()),
+        .filters = Some(Layout::FilterPaint::from_ref(push_filter, pop_filter)),
+        .opacity = Some(Layout::OpacityPaint::from_ref(push_opacity, pop)),
+        .selection = selected,
+        .text_range = Some(Layout::TextRangePaint::from_ref(text_range).as_ref()),
+    });
     batch.finish();
 }
 
@@ -955,7 +1008,7 @@ using namespace vui::rich_text_detail;
 
 auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRequest &request) const
     -> Result<veccss::ParagraphLayout, veccss::Error> {
-    return TextAdapter { self().document, self().preserve_generic_families }.layout(request);
+    return TextAdapter { self().document }.layout(request);
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
@@ -1070,7 +1123,7 @@ auto placeholder_layout(const InlineTextPlaceholder &box, Scalar em) -> Option<v
 }
 
 struct View {
-    rstd::rc::Weak<ReadSelection> selection;
+    Rc<SelectionGroup> group;
     bool selectable {};
     RichTextDocument source;
     compose::OptionalAction<RichTextLinkAction::Signature> on_link;
@@ -1078,13 +1131,16 @@ struct View {
     struct Slot {
         ref<str> alternate;
         veccss::InlinePlaceholder box;
+        veccss::NodeId text_node;
     };
     HashMap<veccss::NodeId, Slot> placeholders;
     Vec<veccss::NodeId> child_nodes;
-    Option<Rc<veccss::Layout>> placed;
+    Option<Arc<veccss::Layout>> placed;
 
     View(RichTextDocument source, const RichTextOptions &options)
         : selectable(options.selection.is_some()), source(rstd::move(source)), on_link(options.on_link) {
+        if (options.selection)
+            group = options.selection->group.clone();
         if (options.image)
             for (auto resource : this->source.image_sources())
                 if (auto image = (*options.image)(resource))
@@ -1104,7 +1160,7 @@ struct View {
             auto layout = placeholder_layout(content->placeholder, source.data_->styles[usize(span.id)].font_size);
             if (!layout)
                 continue;
-            placeholders.insert(veccss::NodeId(span.id), Slot { span.alternate, layout.unwrap() });
+            placeholders.insert(veccss::NodeId(span.id), Slot { span.alternate, layout.unwrap(), span.text_node });
             child_nodes.push(veccss::NodeId(span.id));
             // One concrete child per occurrence, including empty and multi-root content.
             auto body = content->children.compose(compose::Key { revision() }, UiTextValue(span.alternate));
@@ -1115,7 +1171,7 @@ struct View {
         return children;
     }
 
-    auto layout(UiDocument &document, Scalar width, bool unbounded) const -> Result<Rc<veccss::Layout>, UiError> {
+    auto layout(UiDocument &document, Scalar width, bool unbounded) const -> Result<Arc<veccss::Layout>, UiError> {
         const CssTextBackend adapter { document };
         const auto &data = *source.data_;
         const auto lookup = [this](ref<str> url) -> Option<veccss::Size> {
@@ -1125,10 +1181,10 @@ struct View {
             }
             return None();
         };
-        veccss::LayoutOptions options { .inline_boxes = false, .static_controls = true };
+        veccss::LayoutOptions options { .inline_boxes = false, .static_controls = true, .selectable_text = selectable };
         const auto measure = [&](veccss::NodeId id, const veccss::TextStyle &style, Scalar width) -> Option<veccss::InlineContent> {
             if (auto item = placeholders.get(id))
-                return Some(veccss::InlineContent { (*item)->alternate, (*item)->box });
+                return Some(veccss::InlineContent { (*item)->alternate, (*item)->box, (*item)->text_node });
             if (auto formula = data.formulas.get(id))
                 return Some(measure_formula(formula->get(), document, style, unbounded && (*formula)->display ? 0 : width));
             return None();
@@ -1140,7 +1196,7 @@ struct View {
         auto result = veccss::layout(data.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
         if (result.is_err())
             return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
-        return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));
+        return Ok(Arc<veccss::Layout>::make_in(memory_allocator(MemoryKind::Text), result.unwrap()));
     }
 
     auto has_replacements() const -> bool { return !source.data_->formulas.is_empty() || !placeholders.is_empty(); }
@@ -1150,6 +1206,14 @@ struct View {
             if (auto bounds = layout->bounds(child_nodes[index]))
                 return canvas_rect(*bounds);
         return {};
+    }
+
+    auto selected_text(veccss::TextBoundary anchor, veccss::TextBoundary cursor) const -> String {
+        if (!placed)
+            return {};
+        const auto &data = *source.data_;
+        auto ranges = (*placed)->text_ranges(anchor, cursor);
+        return (*placed)->selection_text(data.tree, data.styles.as_slice(), ranges.as_slice(), veccss::TextExtraction::Clipboard);
     }
 
     auto latex(veccss::NodeId id) const -> ref<str> {
@@ -1171,678 +1235,147 @@ struct View {
     }
 };
 
-struct Segment {
-    TextLayout layout;
-    Point origin;
-    Scalar scale;
-    Replacements replacements;
-};
-
-struct ParagraphCollector {
-    Vec<Segment> &segments;
-};
+auto boundary(SelectionPosition position) -> veccss::TextBoundary { return { position.source, position.offset }; }
+auto position(veccss::TextBoundary at) -> SelectionPosition { return { at.id, at.offset }; }
+auto selection_range(Option<veccss::TextHit> hit) -> Option<SelectionRange> {
+    if (!hit)
+        return None();
+    return Some(SelectionRange { position(hit->start), position(hit->end) });
 }
-namespace rstd {
-template <>
-struct Impl<veccss::PaintSink, vui::rich_text_detail::ParagraphCollector> : ImplBase<vui::rich_text_detail::ParagraphCollector> {
-    void fill(veccss::Rect, veccss::Color, veccss::Scalar) const {}
-    void image(ref<str>, veccss::Rect, veccss::ImagePaint) const {}
-    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const {
-        if (!paragraph.data)
-            return;
-        auto data = rstd::any::downcast_ref<vui::rich_text_detail::Paragraph>(paragraph.data->deref());
-        if (data && !(*data)->layout.text()->is_empty())
-            self().segments.push({ (*data)->layout, { point.x, point.y }, paragraph.paint_scale, (*data)->replacements.clone() });
-    }
-};
-}
-
-namespace vui::rich_text_detail {
-struct ReadSelection {
-    struct Position {
-        Index segment {}, byte {};
-        auto operator==(const Position &) const -> bool = default;
-        auto before(Position other) const -> bool {
-            return segment < other.segment || (segment == other.segment && byte < other.byte);
-        }
-    };
-    ReadSelectionOptions options;
+struct RichSelectable {
     Rc<View> view;
-    rstd::rc::Weak<ReadSelection> weak;
-    UiSession *session {};
-    UiId id {};
-    Vec<Segment> segments;
-    const veccss::Layout *projection {};
-    Position anchor, cursor, menu;
-    Option<String> whole;
-    Binding region_paint;
-    auto bind_region() -> compose::ComposeResult<empty> {
-        region_paint.disconnect();
-        if (options.region.get() && options.region_text) {
-            auto link = options.region.get()->repaint_.connect(session->document().bindings(), [receiver = weak.clone()] {
-                if (auto node = receiver.upgrade())
-                    node->get()->invalidate();
-            });
-            if (!link)
-                return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(UiError::Limit)));
-            region_paint = link.unwrap();
-        }
-        return Ok(empty {});
-    }
-    auto all_selected() const -> bool {
-        if (!options.region_text || !options.region.get())
-            return false;
-        auto current = options.group->current_.upgrade();
-        return current && (*current)->whole && (*current)->options.region.get() == options.region.get();
-    }
-    void clear_whole() {
-        if (whole) {
-            whole = None();
-            (void)options.region.get()->repaint_.emit();
-        }
-    }
-    Option<PointerKey> pointer;
-    Point down;
-    Serial last {};
-    Index clicks {};
-    bool dragging {}, keeping_selection {}, scroll_pending {}, handles {};
-    compose::EffectLease touch_hold;
-    Point drag_position;
-    Option<MotionRegistration> scrolling;
-    void queue_scroll() {
-        if (scroll_pending)
-            return;
-        auto queued = session->defer_after_input([receiver = weak.clone()] {
-            auto node = receiver.upgrade();
-            if (!node)
-                return false;
-            auto &selection = *node->get();
-            selection.scroll_pending = false;
-            return selection.scroll();
-        });
-        scroll_pending = queued.is_ok();
-    }
-    auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError> {
-        if (!pointer || !dragging || !scrolling)
-            return Ok(MotionStatus::Finished);
-        queue_scroll();
-        context.request_frame().unwrap();
-        return Ok(MotionStatus::Running);
-    }
-    auto scroll() -> bool {
-        if (!pointer || !dragging || session->input().captured(pointer->pointer, pointer->device) != Some(id)) {
-            scrolling = None();
-            return false;
-        }
-        auto snapshot = session->input().snapshot();
-        if (!snapshot)
-            return false;
-        auto transform = snapshot->local_to_surface(id);
-        if (!transform || !transform->inverse())
-            return false;
-        auto local = transform->inverse()->map(drag_position);
-        auto position = snapshot->get(id)->content_position(local);
-        if (!position)
-            return false;
-        bool changed = false;
-        if (auto at = hit(*position); at && *at != cursor) {
-            cursor = *at;
-            invalidate();
-            changed = true;
-        }
-        auto reveal = session->document().bring_into_view(*snapshot, id, Some(Rect { local.x, local.y, 1, 1 }));
-        if (!reveal || !reveal->scrolled_viewports)
-            scrolling = None();
-        else if (!scrolling) {
-            auto motion = session->motion().bind(weak.clone(), { .notify_end = false });
-            if (motion)
-                scrolling = Some(motion.unwrap());
-        }
-        return changed || scrolling.is_some();
-    }
-    Option<Serial> pending;
-    Option<Serial> pressed_link;
+    compose::OptionalAction<void(Point, const String &, const String &)> on_formula;
+};
+}
 
-    auto active() const -> bool { return whole || anchor != cursor; }
-    void invalidate() {
-        if (session)
-            (void)session->document().invalidate_paint(id);
+namespace rstd {
+using namespace vui;
+using namespace vui::rich_text_detail;
+template <>
+struct Impl<Selectable, RichSelectable> : ImplBase<RichSelectable> {
+    auto revision(SelectionTarget) const -> Serial { return self().view->revision(); }
+    auto extent(SelectionTarget) const -> Option<SelectionRange> {
+        const auto &layout = self().view->placed;
+        return layout ? selection_range((*layout)->text_extent()) : None<SelectionRange>();
     }
-    void reset() {
-        clear_whole();
-        handles = keeping_selection = false;
-        anchor = cursor = {};
-        pointer = None();
-        scrolling = None();
-        pressed_link = None();
-        invalidate();
+    auto valid(SelectionTarget, SelectionPosition at) const -> bool {
+        const auto &layout = self().view->placed;
+        return layout && (*layout)->valid_text_position(boundary(at));
     }
-    void release() {
-        auto &current = options.group.get()->current_;
-        if (auto owner = current.upgrade(); owner && owner->get() == this) {
-            current = {};
-            reset();
-        }
-        region_paint.disconnect();
-        pending = None();
+    auto before(SelectionTarget, SelectionPosition a, SelectionPosition b) const -> bool {
+        const auto &layout = self().view->placed;
+        return layout && (*layout)->text_before(boundary(a), boundary(b));
     }
-    void claim() {
-        clear_whole();
-        auto &current = options.group.get()->current_;
-        if (auto old = current.upgrade(); old && old->get() != this)
-            old->get()->reset();
-        current = weak.clone();
+    auto hit(SelectionTarget, Point pt, bool exact) const -> Option<SelectionPosition> {
+        if (auto &layout = self().view->placed; layout)
+            if (auto at = (*layout)->selection_hit({ pt.x, pt.y }, !exact))
+                return Some(position(*at));
+        return None();
     }
-    auto refresh() -> bool {
-        if (view.get()) {
-            if (!view->placed)
-                return false;
-            auto next = (*view->placed).get();
-            if (projection != next) {
-                segments.clear();
-                const ParagraphCollector collector { segments };
-                next->paint(dyn<veccss::PaintSink>::from_ref(collector).as_ref());
-                projection = next;
-            }
-        } else {
-            auto plain = session->document().text_placement(id);
-            if (!plain)
-                return false;
-            segments.clear();
-            segments.push({ plain->layout, plain->origin, 1 });
-        }
-        return !segments.is_empty();
+    auto text(SelectionTarget, SelectionRange range) const -> String {
+        return self().view->selected_text(boundary(range.start), boundary(range.end));
     }
-    auto valid(Position at) const -> bool {
-        return usize(at.segment) < segments.len() && usize(at.byte) <= segments[usize(at.segment)].layout.text()->len();
+    auto caret(SelectionTarget, SelectionPosition at) const -> Option<Rect> {
+        if (auto &layout = self().view->placed; layout)
+            if (auto box = (*layout)->text_caret(boundary(at)))
+                return Some(canvas_rect(*box));
+        return None();
     }
-    auto hit(Point pt, bool exact = false) const -> Option<Position> {
-        Scalar best {};
-        Option<Position> found;
-        for (usize i {}; i < segments.len(); ++i) {
-            const auto &part = segments[i];
-            auto x = (pt.x - part.origin.x) / part.scale, y = (pt.y - part.origin.y) / part.scale;
-            const auto bounds = part.layout.logical_bounds();
-            auto dx = x < bounds.x ? bounds.x - x : rstd::cmp::max(Scalar(0), x - bounds.x - bounds.width);
-            auto dy = y < bounds.y ? bounds.y - y : rstd::cmp::max(Scalar(0), y - bounds.y - bounds.height);
-            const auto distance = dx * dx + dy * dy;
-            if (found && distance >= best)
-                continue;
-            auto at = part.layout.hit_grapheme({ x, y });
-            if (!at || (exact && !at->inside))
-                continue;
-            best = distance;
-            found = Some(Position { Index(i.to_primitive()), at->byte_index });
-            if (distance == 0)
+    auto expand(SelectionTarget, SelectionPosition at, bool word) const -> Option<SelectionRange> {
+        const auto &layout = self().view->placed;
+        return layout ? selection_range((*layout)->expand_text(boundary(at), word)) : None<SelectionRange>();
+    }
+    auto menu(SelectionTarget, Point local, bool keyboard, Option<Serial> focused) const -> SelectionMenuInfo {
+        SelectionMenuInfo result;
+        const auto &view = self().view;
+        if (!view->placed)
+            return result;
+        const auto &layout = **view->placed;
+        if (keyboard && focused) {
+            for (const auto &occurrence : layout.link_occurrences()) {
+                if (Serial(occurrence.id) != *focused)
+                    continue;
+                const auto &box = layout.links()[usize(occurrence.boxes[usize()])];
+                result.link = String::make(box.target.as_str());
+                result.anchor = Some(Point { box.bounds.x, box.bounds.y + box.bounds.height });
                 break;
-        }
-        return found;
-    }
-    template <class F>
-    void visit(F callback) const {
-        if (!active() || !valid(anchor) || !valid(cursor))
-            return;
-        const bool forward = anchor.before(cursor);
-        const auto a = forward ? anchor : cursor, b = forward ? cursor : anchor;
-        for (Index n = a.segment; n <= b.segment; ++n) {
-            const auto &part = segments[usize(n)];
-            callback(part, TextRange { n == a.segment ? a.byte : 0, n == b.segment ? b.byte : Index(part.layout.text()->len().to_primitive()) });
-        }
-    }
-    auto text() const -> String {
-        if (whole)
-            return whole->clone();
-        String result;
-        visit([&](const Segment &part, TextRange range) {
-            if (auto value = part.layout.text()->get(usize(range.start), usize(range.end))) {
-                if (!result.is_empty())
-                    result.push_str("\n"_str);
-                if (!part.replacements) {
-                    result.push_str(*value);
-                    return;
-                }
-                auto start = range.start;
-                for (const auto &item : **part.replacements) {
-                    if (item.range.start < start || item.range.end > range.end)
-                        continue;
-                    result.push_str(part.layout.text()->get(usize(start), usize(item.range.start)).unwrap());
-                    result.push_str(item.text.as_str());
-                    start = item.range.end;
-                }
-                result.push_str(part.layout.text()->get(usize(start), usize(range.end)).unwrap());
             }
-        });
+        } else if (!keyboard) {
+            if (auto url = layout.link_at({ local.x, local.y }))
+                result.link = String::make(*url);
+        }
+        if (self().on_formula) {
+            if (auto node = layout.hit_test({ local.x, local.y })) {
+                auto latex = view->latex(*node);
+                if (!latex->is_empty())
+                    result.action = [show = *self().on_formula, formula = String::make(latex)](Point where, const String &selection) {
+                        show(where, selection, formula);
+                    };
+            }
+        }
         return result;
     }
-    void open_menu(Point point, Point local, const String &selected, const String &link) const {
-        if (options.on_formula && view.get()) {
-            for (const auto &part : segments) {
-                if (!part.replacements)
-                    continue;
-                const auto x = (local.x - part.origin.x) / part.scale;
-                const auto y = (local.y - part.origin.y) / part.scale;
-                for (const auto &box : part.layout.inline_boxes()) {
-                    const auto &ink = box.ink;
-                    if (x < ink.x || x >= ink.x + ink.width || y < ink.y || y >= ink.y + ink.height)
-                        continue;
-                    const auto &object = part.layout.inline_objects().objects()[usize(box.object)];
-                    for (const auto &item : **part.replacements) {
-                        if (item.range.start != object.range.start)
-                            continue;
-                        auto latex = view->latex(item.id);
-                        if (latex->is_empty())
-                            break;
-                        (*options.on_formula)(point, selected, String::make(latex));
-                        return;
-                    }
-                }
-            }
-        }
-        (*options.on_context)(point, selected, link);
-    }
-    auto grip(Position endpoint) const -> Option<Point> {
-        if (!valid(endpoint))
-            return None();
-        const auto &part = segments[usize(endpoint.segment)];
-        auto caret = part.layout.caret(endpoint.byte);
-        if (!caret)
-            return None();
-        const auto &box = caret->bounds;
-        const auto start = endpoint.before(endpoint == anchor ? cursor : anchor);
-        const auto top = part.origin.y + box.y * part.scale;
-        return Some(Point { part.origin.x + box.x * part.scale, start ? top + 5 : top + box.height * part.scale - 5 });
-    }
-    auto near_grip(Point local, Position endpoint) const -> bool {
-        if (auto point = grip(endpoint)) {
-            const auto dx = point->x - local.x, dy = point->y - local.y;
-            return dx * dx + dy * dy <= 14 * 14;
-        }
-        return false;
-    }
-    void hold(const compose::LongPressEvent &event) {
-        if (pointer || !refresh())
-            return;
-        const auto snapshot = session->input().snapshot();
-        if (!snapshot || !snapshot->get(id))
-            return;
-        auto transform = snapshot->local_to_surface(id);
-        if (!transform || !transform->inverse())
-            return;
-        down = transform->inverse()->map(event.position);
-        auto local = snapshot->get(id)->content_position(down);
-        if (!local)
-            return;
-        auto at = hit(*local);
-        if (!at)
-            return;
-        claim();
-        (void)session->input().request_focus(Some(UiId(id)));
-        pointer = Some(PointerKey(event.pointer));
-        dragging = false;
-        handles = true;
-        menu = *at;
-        pressed_link = None();
-        expand(*at, true);
-    }
-    void paint(Canvas &canvas) {
-        const bool all = all_selected();
-        if ((!active() && !all) || ((view.get() || all) && !refresh()))
-            return;
-        auto highlight = [&](const Segment &part, TextRange range) {
-            if (auto boxes = part.layout.range_boxes(range))
-                for (const auto &box : *boxes) {
-                    auto r = box.bounds;
-                    canvas.rect({ part.origin.x + r.x * part.scale, part.origin.y + r.y * part.scale, r.width * part.scale, r.height * part.scale }, options.highlight, 2);
-                }
-        };
-        if (all) {
-            for (const auto &part : segments)
-                highlight(part, { 0, Index(part.layout.text()->len().to_primitive()) });
-        } else
-            visit(highlight);
-        if (handles) {
-            auto tint = options.highlight;
-            tint.a = 1;
-            for (const auto end : { anchor, cursor })
-                if (auto point = grip(end))
-                    canvas.rect({ point->x - 5, point->y - 5, 10, 10 }, tint, 5);
-        }
-    }
-    void expand(Position at, bool word) {
-        if (!valid(at))
-            return;
-        const auto &layout = segments[usize(at.segment)].layout;
-        anchor = cursor = at;
-        if (word) {
-            if (auto span = layout.boundaries().word_at(at.byte)) {
-                anchor.byte = span->range.start;
-                cursor.byte = span->range.end;
-            }
-        } else {
-            auto bytes = layout.text().as_bytes();
-            while (anchor.byte && bytes[usize(anchor.byte - 1)] != u8('\n'))
-                --anchor.byte;
-            while (usize(cursor.byte) < bytes.len() && bytes[usize(cursor.byte)] != u8('\n'))
-                ++cursor.byte;
-        }
-        invalidate();
-    }
-    void feedback(bool ok) {
-        if (options.on_copy)
-            (*options.on_copy)(ok);
-    }
-    void handle(EventContext &context, const RoutedEvent &event);
-    auto attach(compose::BehaviorContext &context, rstd::rc::Weak<ReadSelection> receiver) -> compose::ComposeResult<compose::EffectLease>;
-};
-}
-namespace vui {
-void SelectionGroup::clear() {
-    if (auto node = current_.upgrade())
-        node->get()->reset();
-    current_ = {};
-}
-auto SelectionGroup::selected() const -> bool {
-    auto node = current_.upgrade();
-    return node && (*node)->active();
-}
-auto SelectionGroup::retain_for_menu(const SelectionRegion &region) -> Option<String> {
-    auto node = current_.upgrade();
-    if (!node || (*node)->options.region.get() != &region || !(*node)->active())
-        return None();
-    auto &owner = *node->get();
-    if (!owner.refresh() || !owner.valid(owner.anchor) || !owner.valid(owner.cursor)) {
-        clear();
-        return None();
-    }
-    owner.keeping_selection = true;
-    return Some(owner.text());
-}
-auto SelectionGroup::select_paragraph() -> bool {
-    auto node = current_.upgrade();
-    if (!node || !node->get()->refresh())
-        return false;
-    node->get()->expand((*node)->menu, false);
-    return selected();
-}
-}
-namespace vui::rich_text_detail {
-void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
-    if (event.phase != RoutePhase::Target)
-        return;
-    const auto &input = event.input;
-    if (input.type == EventType::ClipboardWriteResult && pending == Some(Serial(input.clipboard_request))) {
-        pending = None();
-        feedback(!input.clipboard_error);
-        return;
-    }
-    if (input.type == EventType::PointerDown && input.button == PointerButton::Secondary && options.region.get()) {
-        // A release-triggered menu must not lose its selection during the press.
-        auto current = options.group->current_.upgrade();
-        if (current && (*current)->active() && (*current)->options.region.get() == options.region.get())
-            context.retain_focus_on_pointer_press();
-    }
-    if (input.type == EventType::FocusGained)
-        keeping_selection = false;
-    if (input.type == EventType::FocusLost && !keeping_selection)
-        reset();
-    if (input.type == EventType::KeyDown && input.key == Key::A && !input.modifiers.alt &&
-        (input.modifiers.control || input.modifiers.meta) && refresh()) {
-        claim();
-        handles = false;
-        if (options.region.get() && options.region_text) {
-            whole = Some((*options.region_text)());
-            (void)options.region.get()->repaint_.emit();
-        }
-        anchor = {};
-        const auto last = segments.len() - usize(1);
-        cursor = { Index(last.to_primitive()), Index(segments[last].layout.text()->len().to_primitive()) };
-        invalidate();
-        context.prevent_default();
-        context.stop_propagation();
-        return;
-    }
-    if (input.type == EventType::KeyDown && active() && (input.key == Key::C || input.key == Key::Escape)) {
-        if (input.key == Key::Escape)
-            reset();
-        else if ((input.modifiers.control || input.modifiers.meta) && input.key == Key::C) {
-            auto value = text();
-            auto request = context.request_clipboard_write(value.as_str());
-            pending = None();
-            if (request && request->result.is_pending())
-                pending = Some(request->id);
-            else
-                feedback(request.is_ok());
-        } else
-            return;
-        context.prevent_default();
-        context.stop_propagation();
-        return;
-    }
-    if (auto request = context.context_menu_request(); request && options.on_context && refresh()) {
-        Point local = context.content_position().unwrap_or(request->local);
-        auto position = request->position;
-        if (request->keyboard && valid(cursor)) {
-            const auto &part = segments[usize(cursor.segment)];
-            if (auto caret = part.layout.caret(cursor.byte)) {
-                local = { part.origin.x + caret->bounds.x * part.scale, part.origin.y + (caret->bounds.y + caret->bounds.height) * part.scale };
-                position = request->window_position(local);
-            }
-        }
-        auto at = request->keyboard ? Some(Position(cursor)) : hit(local, !options.region.get());
-        String link;
-        if (view.get() && view->placed) {
-            if (request->keyboard) {
-                if (auto focused = context.focused_text_link())
-                    for (const auto &occurrence : (*view->placed)->link_occurrences()) {
-                        if (Serial(occurrence.id) != *focused)
-                            continue;
-                        const auto &box = (*view->placed)->links()[usize(occurrence.boxes[usize()])];
-                        link = String::make(box.target.as_str());
-                        position = request->window_position({ box.bounds.x, box.bounds.y + box.bounds.height });
-                        break;
-                    }
-            } else if (auto url = (*view->placed)->link_at({ local.x, local.y }))
-                link = String::make(*url);
-        }
-        if (!at && link.is_empty())
-            return;
-        auto retained = options.region.get() ? options.group.get()->retain_for_menu(*options.region) : None<String>();
-        if (!retained) {
-            claim();
-            menu = at.unwrap_or(Position {});
-            if (!request->keyboard && (menu.before(anchor) == menu.before(cursor)))
-                reset();
-            keeping_selection = true;
-            if (!request->keyboard)
-                (void)context.focus();
-        }
-        context.retain_focus_on_pointer_press();
-        context.prevent_default();
-        context.stop_propagation();
-        open_menu(position, local, retained ? retained.unwrap() : text(), link);
-        return;
-    }
-    PointerKey key { input.device, input.pointer };
-    if (input.type == EventType::PointerDown && input.pointer_kind == PointerKind::Touch && handles && active()) {
-        auto local = context.content_position().unwrap_or(event.local);
-        const bool first = near_grip(local, anchor);
-        if (!first && !near_grip(local, cursor)) {
-            reset();
-            return;
-        }
-        if (pointer || context.capture_pointer(PointerCaptureMode::Exclusive).is_err())
-            return;
-        if (first)
-            rstd::swap(anchor, cursor);
-        pointer = Some(key);
-        down = event.local;
-        dragging = false;
-        (void)context.focus();
-    } else if (input.type == EventType::PointerDown && input.button == PointerButton::Primary && input.pointer_kind == PointerKind::Mouse) {
-        handles = false;
-        if (!refresh())
-            return;
-        auto at = hit(context.content_position().unwrap_or(event.local));
-        if (!at || context.capture_pointer(PointerCaptureMode::Exclusive).is_err())
-            return;
-        auto previous = options.group->current_.upgrade();
-        const bool extending = input.modifiers.shift && previous && previous->get() == this && valid(anchor);
-        claim();
-        (void)context.focus();
-        pointer = Some(key);
-        dragging = false;
-        auto now = input.sample_time.nanoseconds;
-        auto dx = event.local.x - down.x, dy = event.local.y - down.y;
-        clicks = last && now >= last && now - last < 450000000 && dx * dx + dy * dy < 25 ? clicks % 3 + 1 : 1;
-        last = now;
-        down = event.local;
-        pressed_link = None();
-        if (extending)
-            cursor = *at;
-        else if (clicks > 1)
-            expand(*at, clicks == 2);
-        else {
-            anchor = cursor = *at;
-            if (auto *visual = context.visual(id))
-                pressed_link = visual->text_link_at(event.local);
-        }
-    } else if (pointer && key == *pointer) {
-        if (input.type == EventType::PointerMove || input.type == EventType::PointerUp) {
-            auto dx = event.local.x - down.x, dy = event.local.y - down.y;
-            if (dx * dx + dy * dy >= 16)
-                dragging = true;
-            if (dragging) {
-                if (auto at = hit(context.content_position().unwrap_or(event.local)))
-                    cursor = *at;
-                drag_position = input.position;
-                queue_scroll();
-            }
-            if (input.type == EventType::PointerUp) {
-                pointer = None();
-                scrolling = None();
-                (void)context.release_pointer();
-                if (handles && options.on_context) {
-                    keeping_selection = true;
-                    String link;
-                    if (!dragging && view.get() && view->placed) {
-                        const auto local = context.content_position().unwrap_or(event.local);
-                        if (auto url = (*view->placed)->link_at({ local.x, local.y }))
-                            link = String::make(*url);
-                    }
-                    open_menu(input.position, context.content_position().unwrap_or(event.local), text(), link);
-                } else if (!dragging && pressed_link && context.hit_within()) {
-                    if (auto *visual = context.visual(id); visual && visual->text_link_at(event.local) == pressed_link)
-                        (void)context.activate_text_link(*pressed_link);
-                }
-                pressed_link = None();
-            }
-        } else if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
-            pointer = None();
-            scrolling = None();
-            pressed_link = None();
-            return;
-        } else
-            return;
-    } else
-        return;
-    invalidate();
-    context.prevent_default();
-    context.stop_propagation();
-}
-}
-namespace rstd {
-template <>
-struct Impl<vui::Behavior, vui::rich_text_detail::ReadSelection> : ImplBase<vui::rich_text_detail::ReadSelection> {
-    void handle(vui::EventContext &ctx, const vui::RoutedEvent &event) { self().handle(ctx, event); }
-};
-template <>
-struct Impl<vui::Paint, vui::rich_text_detail::ReadSelection> : ImplBase<vui::rich_text_detail::ReadSelection> {
-    auto paint(vui::PaintContext &context) -> Result<empty, vui::UiError> {
-        self().paint(context.canvas());
-        return Ok(empty {});
-    }
 };
 }
 namespace vui::rich_text_detail {
-auto ReadSelection::attach(compose::BehaviorContext &context, rstd::rc::Weak<ReadSelection> receiver) -> compose::ComposeResult<compose::EffectLease> {
-    weak = receiver.clone();
-    id = context.target();
-    session = &context.session();
-    if (auto bind = bind_region(); !bind)
-        return Err(bind.unwrap_err());
-    if (options.region.get() && options.on_context) {
-        auto hold = compose::bind_touch_hold(context, [receiver](const compose::LongPressEvent &event) {
-            if (auto node = receiver.upgrade(); node && (*node)->options.region.get() && (*node)->options.on_context)
-                node->get()->hold(event);
-        });
-        if (!hold)
-            return Err(hold.unwrap_err());
-        touch_hold = hold.unwrap();
-    }
-    auto detach = [receiver] {
-        if (auto node = receiver.upgrade()) {
-            node->get()->touch_hold.close();
-            node->get()->release();
-            node->get()->session = nullptr;
-        }
-    };
-    if (view.get()) {
-        view.get()->selection = receiver.clone();
-        return Ok(compose::EffectLease(detach));
-    }
-    auto binding = context.document().bind_paint(id, receiver.clone());
-    if (!binding)
-        return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(binding.unwrap_err())));
-    auto layout = context.document().on_text_layout_changed(id, [receiver](const Option<TextLayout> &) {
-        if (auto node = receiver.upgrade(); node && (*node)->active())
-            node->get()->refresh();
-    });
-    if (!layout)
-        return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(layout.unwrap_err())));
-    return Ok(compose::EffectLease([a = binding.unwrap(), b = layout.unwrap(), detach]() mutable {
-        a.disconnect();
-        b.disconnect();
-        detach();
-    }));
-}
-struct SelectionBehavior {
-    using Node = ReadSelection;
-    ReadSelectionOptions options;
-    Rc<View> view;
-    auto create() const -> compose::ComposeResult<Node> { return Ok(Node { options, view.clone() }); }
-    auto update(Node &node, compose::BehaviorContext &) const -> compose::ComposeResult<empty> {
-        const bool changed = node.options.group.get() != options.group.get() ||
-                             node.options.region.get() != options.region.get();
-        const bool rebind = changed || bool(node.options.region_text) != bool(options.region_text);
-        if (changed)
-            node.release();
-        node.options = options;
-        if (rebind && node.session)
-            if (auto bind = node.bind_region(); !bind)
-                return Err(bind.unwrap_err());
-        node.view = view.clone();
-        node.projection = nullptr;
-        if (view.get())
-            node.view.get()->selection = node.weak.clone();
-        return Ok(empty {});
-    }
-};
-
 struct RichTextMeasurement {
     Serial revision {}, fonts {};
     Scalar width {};
-    Rc<veccss::Layout> layout;
-    bool overflow {};
+    Option<Arc<veccss::Layout>> layout;
+    bool overflow {}, selectable {};
+    Size projected_size {};
+    TextLinkProjection links;
 
-    auto resolve(const View &view, UiDocument &document, Scalar requested, bool unbounded) -> Result<Rc<veccss::Layout>, UiError> {
-        if (layout.get() && revision == view.revision() && fonts == document.text_fonts_revision() && width == requested && overflow == unbounded)
-            return Ok(layout.clone());
-        layout = rstd_try(view.layout(document, requested, unbounded));
+    auto resolve(const View &view, UiDocument &document, Scalar requested, bool unbounded) -> Result<Arc<veccss::Layout>, UiError> {
+        if (layout && revision == view.revision() && fonts == document.text_fonts_revision() && width == requested &&
+            overflow == unbounded && selectable == view.selectable)
+            return Ok(layout->clone());
+        layout = Some(rstd_try(view.layout(document, requested, unbounded)));
+        projected_size = {};
+        links = {};
         overflow = unbounded;
+        selectable = view.selectable;
         revision = view.revision();
         fonts = document.text_fonts_revision();
         width = requested;
-        return Ok(layout.clone());
+        return Ok(layout->clone());
+    }
+
+    auto project_links(Size size, bool selectable) -> Result<TextLinkProjection, UiError> {
+        if (projected_size == size && links.selectable() == selectable)
+            return Ok(TextLinkProjection(links));
+        Vec<VisibleTextLink> regions;
+        for (const auto &link : (*layout)->link_occurrences()) {
+            Vec<TextRangeBox> boxes;
+            for (const auto index : link.boxes) {
+                const auto box = (*layout)->links()[usize(index)].bounds;
+                const auto left = rstd::cmp::max(Scalar(0), box.x);
+                const auto top = rstd::cmp::max(Scalar(0), box.y);
+                const auto right = rstd::cmp::min(size.width, box.x + box.width);
+                const auto bottom = rstd::cmp::min(size.height, box.y + box.height);
+                if (left < right && top < bottom)
+                    boxes.push({ 0, { left, top, right - left, bottom - top }, 0 });
+            }
+            if (!boxes.is_empty())
+                regions.push({ Serial(link.id), {}, String::make(link.label.as_str()), rstd::move(boxes) });
+        }
+        Option<TextLinkProjection::HitTest> hit_test;
+        if (!regions.is_empty()) {
+            auto hit = [placed = layout->clone(), size](Point point) -> Option<Serial> {
+                const Rect viewport { 0, 0, size.width, size.height };
+                if (viewport.contains(point))
+                    if (auto link = placed->link_hit({ point.x, point.y }))
+                        return Some(Serial(link->id));
+                return None();
+            };
+            hit_test = Some(TextLinkProjection::HitTest::make_in(memory_allocator(MemoryKind::Text), rstd::move(hit)));
+        }
+        auto projection = TextLinkProjection::from_regions(rstd::move(regions), selectable, rstd::move(hit_test));
+        if (projection.is_err())
+            return Err(UiError::LayoutFailed);
+        links = projection.unwrap();
+        projected_size = size;
+        return Ok(TextLinkProjection(links));
     }
 };
 
@@ -1858,59 +1391,40 @@ struct RichTextLayout {
                 width = viewport->max_width;
         if (!width)
             return Err(UiError::InvalidValue);
-        Rc<veccss::Layout> layout;
+        Option<Arc<veccss::Layout>> layout;
         if (*width > 0)
-            layout = rstd_try(measurement.get()->resolve(*view, document, *width, !constraints.max_width));
+            layout = Some(rstd_try(measurement.get()->resolve(*view, document, *width, !constraints.max_width)));
         for (usize i {}; i < context.child_count(); ++i) {
-            const auto box = view->slot_bounds(layout.get(), i);
+            const auto box = view->slot_bounds(layout ? &**layout : nullptr, i);
             rstd_try(context.measure_child(i, { Some(Scalar(box.width)), Some(Scalar(box.height)), box.width, box.height }));
         }
-        if (!layout.get())
+        if (!layout)
             return Ok(Size {});
-        const auto size = layout->size();
-        return Ok(Size { !constraints.max_width && view->has_replacements() ? layout->scroll_width() : size.width, size.height });
+        const auto size = (*layout)->size();
+        return Ok(Size { !constraints.max_width && view->has_replacements() ? (*layout)->scroll_width() : size.width, size.height });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         auto &content = *view.get();
-        Rc<veccss::Layout> layout;
+        Option<Arc<veccss::Layout>> layout;
         if (size.width > 0 && size.height > 0)
-            layout = rstd_try(measurement.get()->resolve(content, document, size.width, measurement->overflow));
+            layout = Some(rstd_try(measurement.get()->resolve(content, document, size.width, measurement->overflow)));
         if (!content.child_nodes.is_empty()) {
             rstd_try(context.set_clip({ true, { 0, 0, size.width, size.height }, 0 }));
             for (usize i {}; i < context.child_count(); ++i)
-                rstd_try(context.arrange_child(i, content.slot_bounds(layout.get(), i)));
+                rstd_try(context.arrange_child(i, content.slot_bounds(layout ? &**layout : nullptr, i)));
         }
-        if (!layout.get()) {
+        if (!layout) {
             content.placed = None();
             context.request_paint();
             return context.set_text_link_projection({}, content.revision());
         }
 
         TextLinkProjection links;
-        if (content.on_link || content.selectable) {
-            Vec<VisibleTextLink> regions;
-            for (const auto &link : layout->link_occurrences()) {
-                Vec<TextRangeBox> boxes;
-                for (const auto index : link.boxes) {
-                    const auto box = layout->links()[usize(index)].bounds;
-                    const auto left = rstd::cmp::max(Scalar(0), box.x);
-                    const auto top = rstd::cmp::max(Scalar(0), box.y);
-                    const auto right = rstd::cmp::min(size.width, box.x + box.width);
-                    const auto bottom = rstd::cmp::min(size.height, box.y + box.height);
-                    if (left < right && top < bottom)
-                        boxes.push({ 0, { left, top, right - left, bottom - top }, 0 });
-                }
-                if (!boxes.is_empty())
-                    regions.push({ Serial(link.id), {}, String::make(link.label.as_str()), rstd::move(boxes) });
-            }
-            auto projection = TextLinkProjection::from_regions(rstd::move(regions), content.selectable);
-            if (projection.is_err())
-                return Err(UiError::LayoutFailed);
-            links = projection.unwrap();
-        }
+        if (content.on_link || content.selectable)
+            links = rstd_try(measurement.get()->project_links(size, content.selectable));
         rstd_try(context.set_text_link_projection(rstd::move(links), content.revision()));
-        content.placed = Some(rstd::move(layout));
+        content.placed = rstd::move(layout);
         context.request_paint();
         return Ok(empty {});
     }
@@ -1949,9 +1463,12 @@ struct RichTextPaint {
             return None();
         };
         const CssPaintSink adapter { canvas, Some(CssPaintSink::ImageLookup::from_ref(lookup).as_ref()) };
-        adapter.paint(**view->placed, Some(veccss::Rect { 0, 0, content.width, content.height }));
-        if (auto selection = view->selection.upgrade())
-            selection->get()->paint(canvas);
+        auto presentation = view->group.get() ? view->group->presentation(context.id()) : SelectionPresentation {};
+        Option<CssTextSelection> selected;
+        if (presentation.range)
+            selected = Some(CssTextSelection { boundary(presentation.range->start), boundary(presentation.range->end), presentation.highlight });
+        adapter.paint(**view->placed, Some(veccss::Rect { 0, 0, content.width, content.height }), {}, {}, selected);
+        presentation.paint_handles(canvas);
         canvas.restore();
         return Ok(empty {});
     }
@@ -2017,10 +1534,6 @@ auto RichTextElement::prepare(compose::PrepareContext &context, Option<UiId> pre
 }
 
 namespace vui::compose {
-auto selectable_text(UiTextValue value, const ReadSelectionOptions &options, source_location source) -> Element {
-    auto semantics = SemanticsProperties { .role = SemanticsRole::Text, .label = String::make(value.text()), .merge_descendants = true };
-    return with_semantics(with_pointer_cursors(focusable(text(rstd::move(value), source).hit_self(true).behavior(rich_text_detail::SelectionBehavior { options, {} })), { Some(CursorShape::Text), Some(CursorShape::Text) }), rstd::move(semantics));
-}
 auto rich_text(RichTextDocument document, const RichTextOptions &options, source_location source) -> Element {
     using namespace rich_text_detail;
     const bool interactive = options.on_link.is_some();
@@ -2029,8 +1542,14 @@ auto rich_text(RichTextDocument document, const RichTextOptions &options, source
     auto result = element(RichTextElement { view.clone() }, rstd::move(children), source)
                       .behavior(RichTextPaint { view.clone() })
                       .hit_self(interactive || options.selection.is_some());
-    if (options.selection)
-        result = with_pointer_cursors(focusable(rstd::move(result).behavior(SelectionBehavior { *options.selection, view.clone() })), { Some(CursorShape::Text), Some(CursorShape::Text) });
+    if (options.selection) {
+        if (!view->group.get())
+            view.get()->group = rstd::rc::make_rc<SelectionGroup>();
+        auto selection = *options.selection;
+        selection.group = view->group.clone();
+        auto provider = rstd::rc::make_rc_in<dyn<Selectable>>(vui::memory_allocator(vui::MemoryKind::Composition), RichSelectable { view.clone(), options.on_formula });
+        result = with_selection(rstd::move(result), rstd::move(selection), rstd::move(provider));
+    }
     if (!interactive)
         return result;
     return with_text_link_action(rstd::move(result), TextLinkAction([view](Serial id) {

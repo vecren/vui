@@ -42,7 +42,8 @@ enum class EventType {
     ClipboardWriteResult,
     // Cancels active input after a gap; window_focused is the last known native state.
     InputReset,
-    SemanticAction
+    SemanticAction,
+    ControlAction
 };
 enum class SemanticsAction { Activate,
                              Increment,
@@ -511,6 +512,7 @@ struct InputEvent {
     Option<ClipboardError> clipboard_error;
     ClipboardImage clipboard_image;
     Serial activation {};
+    Serial control_action {};
     Option<bool> window_focused;
     SemanticsAction semantic_action {};
     Option<SemanticsPosition> semantic_position;

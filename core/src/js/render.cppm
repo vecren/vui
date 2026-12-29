@@ -131,7 +131,7 @@ struct Render {
                                   : cx::button(label.as_str(), input.action("onClick"_str), style, options);
                 if (duration)
                     button = cx::with_outer_modifier(rstd::move(button), cx::button_background(style, duration));
-                button = clipboard(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), props, scope, item ? ClipboardWriteScope::Focus : ClipboardWriteScope::Source);
+                button = clipboard(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), props, scope, item ? ClipboardScope::Focus : ClipboardScope::Source);
                 if (item)
                     return cx::menu_item(rstd::move(button), rstd::move(label));
                 if (vecjs::as_object(body))
