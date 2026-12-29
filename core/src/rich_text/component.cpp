@@ -85,8 +85,8 @@ RichTextDocument::~RichTextDocument() = default;
 
 auto RichTextDocument::image_sources() const -> slice<ref<str>> { return data_->image_sources.as_slice(); }
 
-auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, RichTextError> {
-    auto html = veccss::html::parse(source);
+auto RichTextDocument::from_html(ref<str> source, const veccss::CssPolicy &policy) -> Result<RichTextDocument, RichTextError> {
+    auto html = veccss::html::parse(source, {}, policy);
     if (html.is_err())
         return Err(rich_text_error(html.unwrap_err()));
     auto parsed = html.unwrap();

@@ -48,7 +48,7 @@ class RichTextDocument {
     friend struct rich_text_detail::View;
 
   public:
-    static auto from_html(ref<str> source) -> Result<RichTextDocument, RichTextError>;
+    static auto from_html(ref<str> source, const veccss::CssPolicy &policy = {}) -> Result<RichTextDocument, RichTextError>;
 
     // Unique nonempty image sources in document order, borrowed from this document.
     auto image_sources() const [[clang::lifetimebound]] -> slice<ref<str>>;
