@@ -323,12 +323,20 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
     canvas.restore();
 }
 
-auto text_whitespace(const veccss::TextRequest &request) -> vectext::TextWhitespace {
-    if (request.editable)
-        return vectext::TextWhitespace::Preserve;
-    if (request.white_space == veccss::WhiteSpace::PreWrap)
-        return vectext::TextWhitespace::PreserveWrap;
-    return veccss::collapses_spaces(request.white_space) ? vectext::TextWhitespace::TrimWrap : vectext::TextWhitespace::Preserve;
+auto text_whitespace(veccss::WhiteSpace mode) -> vectext::TextWhitespace {
+    using Space = vectext::TextWhitespace;
+    switch (mode) {
+    case veccss::WhiteSpace::Pre:
+        return Space::PreserveNoWrap;
+    case veccss::WhiteSpace::NoWrap:
+        return Space::TrimNoWrap;
+    case veccss::WhiteSpace::PreWrap:
+        return Space::PreserveWrap;
+    case veccss::WhiteSpace::BreakSpaces:
+        return Space::BreakSpaces;
+    default:
+        return Space::TrimWrap;
+    }
 }
 
 auto text_alignment(const veccss::TextRequest &request, bool overflow) -> TextAlignment {
@@ -506,6 +514,10 @@ struct TextAdapter {
         };
         if (request.spans.is_empty() && !request.style.font_features.is_empty() && !request.text->is_empty())
             fonts.push({ .range = { 0, Index(request.text->len().to_primitive()) }, .features = settings(features, request.style.font_features) });
+        const auto whitespace = request.editable && request.white_space != veccss::WhiteSpace::BreakSpaces
+                                    ? vectext::TextWhitespace::Preserve
+                                    : text_whitespace(request.white_space);
+        bool unwrapped = !veccss::wraps_lines(request.white_space);
         for (const auto &span : request.spans) {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
@@ -514,7 +526,10 @@ struct TextAdapter {
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
             const bool different_axes = style.font_variations != request.style.font_variations;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
-            if (different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
+            const auto spaces = request.editable ? whitespace : text_whitespace(style.white_space);
+            if (!request.editable && (span.soft_break_after || veccss::wraps_lines(style.white_space) || (span.wrap_before && *span.wrap_before)))
+                unwrapped = false;
+            if (spaces != whitespace || span.wrap_before || span.soft_break_after || different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
                 style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || style.spacing_trim != request.style.spacing_trim || style.hyphens != request.style.hyphens ||
                 style.slant_match != request.style.slant_match || style.allow_synthetic_weight != request.style.allow_synthetic_weight || !style.font_features.is_empty() || min_height > 0) {
                 fonts.push({ .range = range,
@@ -529,6 +544,9 @@ struct TextAdapter {
                              .variations = different_axes ? Some(settings(variations, style.font_variations)) : None<slice<vectext::FontVariation>>(),
                              .spacing_trim = Some(spacing_trim(style.spacing_trim)),
                              .soft_hyphens = Some(style.hyphens != veccss::Hyphens::None),
+                             .whitespace = Some(vectext::TextWhitespace(spaces)),
+                             .wrap_before = span.wrap_before,
+                             .soft_break_after = span.soft_break_after,
                              .allow_synthetic_weight = Some(bool(style.allow_synthetic_weight)),
                              .slant_match = Some(slant(style.slant_match)) });
             }
@@ -564,7 +582,6 @@ struct TextAdapter {
         auto inline_objects = vectext::TextInlineObjects::create(request.text, objects.as_slice());
         if (!font_spans || !text_colors || !text_decorations || !inline_objects)
             return Err(veccss::Error::Backend);
-        const auto unwrapped = !veccss::wraps_lines(request.white_space);
         const bool minimum = request.intrinsic && request.intrinsic_width == veccss::IntrinsicWidth::MinContent && !unwrapped;
         auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
         if (minimum)
@@ -582,7 +599,7 @@ struct TextAdapter {
                                                                           : TextWrap::Word,
             .italic = request.style.italic,
             .alignment = text_alignment(request, false),
-            .whitespace = text_whitespace(request),
+            .whitespace = whitespace,
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .character_spacing = request.style.letter_spacing,
