@@ -580,7 +580,8 @@ struct TextAdapter {
                 colors.push({ range, color });
             if (style.underline || style.strike) {
                 constexpr Color clear { 0, 0, 0, 0 };
-                decorations.push({ .range = range, .underline = style.underline ? color : clear, .strikethrough = style.strike ? color : clear });
+                const auto line = style.decoration_color ? canvas_color(*style.decoration_color) : color;
+                decorations.push({ .range = range, .underline = style.underline ? line : clear, .strikethrough = style.strike ? line : clear });
             }
         }
         MemoryVector<vectext::TextInlineObject> objects { allocator.clone() };
