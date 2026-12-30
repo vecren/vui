@@ -447,6 +447,56 @@ auto text_caret_box(const TextLayout &layout, veccss::Index at) -> Option<veccss
     return None();
 }
 
+auto vertical_boxes(const vectext::VerticalLayout &layout, veccss::TextRange range, Option<veccss::TextRange> paint = {}) -> Vec<veccss::Rect> {
+    Vec<veccss::Rect> boxes;
+    for (const auto &cluster : layout.clusters) {
+        if (cluster.range.start >= range.end || cluster.range.end <= range.begin ||
+            (paint && (cluster.range.start < paint->begin || cluster.range.start >= paint->end)))
+            continue;
+        auto rect = css_rect(cluster.bounds);
+        if (!boxes.is_empty()) {
+            auto &last = boxes[boxes.len() - usize(1)];
+            if (last.x == rect.x && last.width == rect.width && last.y + last.height == rect.y) {
+                last.height += rect.height;
+                continue;
+            }
+        }
+        boxes.push(rstd::move(rect));
+    }
+    return boxes;
+}
+
+auto vertical_hit(const vectext::VerticalLayout &layout, veccss::Point point) -> Option<veccss::ParagraphHit> {
+    Option<veccss::ParagraphHit> nearest;
+    veccss::Scalar best {};
+    for (const auto &cluster : layout.clusters) {
+        const auto &box = cluster.bounds;
+        const auto dx = rstd::cmp::max(veccss::Scalar {}, rstd::cmp::max(box.x - point.x, point.x - box.x - box.width));
+        const auto dy = rstd::cmp::max(veccss::Scalar {}, rstd::cmp::max(box.y - point.y, point.y - box.y - box.height));
+        const auto distance = dx * dx + dy * dy;
+        if (!nearest || distance < best) {
+            best = distance;
+            nearest = Some(veccss::ParagraphHit { point.y < box.y + box.height / 2 ? cluster.range.start : cluster.range.end, distance == 0 });
+            if (!distance)
+                break;
+        }
+    }
+    return nearest;
+}
+
+auto vertical_caret(const vectext::VerticalLayout &layout, veccss::Index at) -> Option<veccss::Rect> {
+    Option<veccss::Rect> caret;
+    for (const auto &cluster : layout.clusters) {
+        const auto &box = cluster.bounds;
+        if (at <= cluster.range.start)
+            return Some(veccss::Rect { box.x, box.y, box.width, 1 });
+        caret = Some(veccss::Rect { box.x, box.y + box.height, box.width, 1 });
+        if (at < cluster.range.end)
+            break;
+    }
+    return caret;
+}
+
 struct Paragraph {
     TextLayout layout;
     Color base;
@@ -455,11 +505,14 @@ struct Paragraph {
     TextInlineImages inline_images;
     MemoryVector<GlyphShadow> shadows;
     Option<TextLayout> full;
+    Option<vectext::VerticalLayout> vertical;
 
     auto logical() const -> const TextLayout & {
         return full ? *full : layout;
     }
     auto hit_test(veccss::Point point) const -> Option<veccss::ParagraphHit> {
+        if (vertical)
+            return vertical_hit(*vertical, point);
         if (auto hit = logical().hit_grapheme({ point.x, point.y }))
             return Some(veccss::ParagraphHit { hit->byte_index, hit->inside });
         return None();
@@ -470,15 +523,17 @@ struct Paragraph {
         return None();
     }
     auto range_boxes(veccss::TextRange range) const -> Vec<veccss::Rect> {
-        return text_range_boxes(logical(), range, true);
+        return vertical ? vertical_boxes(*vertical, range) : text_range_boxes(logical(), range, true);
     }
     auto caret_box(veccss::Index at) const -> Option<veccss::Rect> {
-        return text_caret_box(logical(), at);
+        return vertical ? vertical_caret(*vertical, at) : text_caret_box(logical(), at);
     }
     auto highlight_boxes(veccss::HighlightQuery query) const -> Vec<veccss::Rect> {
         const auto range = query.selection;
         if (range.begin == range.end)
             return {};
+        if (vertical)
+            return vertical_boxes(*vertical, range, query.paint);
         if (auto hidden = layout.hidden_range(); hidden && range.begin >= hidden->start)
             return {};
         Option<TextRange> paint;
@@ -505,6 +560,16 @@ struct TextAdapter {
             return style.font_family->is_empty() ? "sans"_str : style.font_family;
         };
         const auto base_family = family(request.style);
+        const auto autospace = [&](const veccss::TextStyle &style) -> vectext::TextAutospace {
+            using Mode = veccss::TextAutospace::Mode;
+            if (style.autospace.mode == Mode::None ||
+                (request.writing_mode != veccss::WritingMode::HorizontalTb && request.text_orientation == veccss::TextOrientation::Upright))
+                return {};
+            const bool normal = style.autospace.mode != Mode::Explicit;
+            return { normal || style.autospace.alpha, normal || style.autospace.numeric, style.autospace_size };
+        };
+        const auto base_spacing = autospace(request.style);
+        bool shifted {};
         MemoryVector<MemoryVector<vectext::FontFeature>> features { allocator.clone() };
         MemoryVector<MemoryVector<vectext::FontVariation>> variations { allocator.clone() };
         const auto settings = [&]<class T>(MemoryVector<MemoryVector<T>> &storage, auto input) -> slice<T> {
@@ -551,11 +616,14 @@ struct TextAdapter {
             const auto face = family(style);
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
             const bool different_axes = style.font_variations != request.style.font_variations;
+            const bool different_language = !style.language->is_empty() && style.language != request.language;
+            const auto spacing = autospace(style);
+            shifted |= style.baseline_shift != 0;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             const auto spaces = request.editable ? whitespace : text_whitespace(style.white_space);
             if (!request.editable && (span.soft_break_after || veccss::wraps_lines(style.white_space) || (span.wrap_before && *span.wrap_before)))
                 unwrapped = false;
-            if (spaces != whitespace || span.wrap_before || span.soft_break_after || different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
+            if (style.baseline_shift || different_language || spacing != base_spacing || spaces != whitespace || span.wrap_before || span.soft_break_after || different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
                 style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || style.spacing_trim != request.style.spacing_trim || style.hyphens != request.style.hyphens ||
                 style.slant_match != request.style.slant_match || style.allow_synthetic_weight != request.style.allow_synthetic_weight || !style.font_features.is_empty() || min_height > 0) {
                 fonts.push({ .range = range,
@@ -574,7 +642,11 @@ struct TextAdapter {
                              .wrap_before = span.wrap_before,
                              .soft_break_after = span.soft_break_after,
                              .allow_synthetic_weight = Some(bool(style.allow_synthetic_weight)),
-                             .slant_match = Some(slant(style.slant_match)) });
+                             .slant_match = Some(slant(style.slant_match)),
+                             .language = different_language ? Some(ref<str>(style.language)) : None<ref<str>>(),
+                             .autospace = Some(vectext::TextAutospace(spacing)),
+                             .baseline_shift = style.baseline_shift,
+                             .shifted_line_height = style.baseline_shift ? style.line_height : 0 });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -611,8 +683,9 @@ struct TextAdapter {
         auto inline_objects = vectext::TextInlineObjects::create(request.text, objects.as_slice());
         if (!font_spans || !text_colors || !text_decorations || !inline_objects)
             return Err(veccss::Error::Backend);
-        const bool minimum = request.intrinsic && request.intrinsic_width == veccss::IntrinsicWidth::MinContent && !unwrapped;
-        auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
+        const bool vertical = request.writing_mode != veccss::WritingMode::HorizontalTb && request.images.is_empty() && request.spaces.is_empty();
+        const bool minimum = !vertical && request.intrinsic && request.intrinsic_width == veccss::IntrinsicWidth::MinContent && !unwrapped;
+        auto width = request.intrinsic || vertical ? None<Scalar>() : Some(Scalar(request.width));
         if (minimum)
             width = Some(Scalar(0));
         MemoryVector<vectext::TextLineBand> line_bands { allocator.clone() };
@@ -638,9 +711,9 @@ struct TextAdapter {
             .character_spacing = request.style.letter_spacing,
             .spacing = { .policy = vectext::TextSpacingPolicy::Web },
             .line_metrics = request.primary_font_metrics ? vectext::TextLineMetrics::RoundedPrimaryFont : vectext::TextLineMetrics::RoundedFonts,
-            .line_advance = request.line_height <= 0    ? vectext::TextLineAdvance::LineBox
-                            : request.images.is_empty() ? vectext::TextLineAdvance::ExactHeight
-                                                        : vectext::TextLineAdvance::Strut,
+            .line_advance = request.line_height <= 0                ? vectext::TextLineAdvance::LineBox
+                            : request.images.is_empty() && !shifted ? vectext::TextLineAdvance::ExactHeight
+                                                                    : vectext::TextLineAdvance::Strut,
             .variations = settings(variations, request.style.font_variations),
             .variation_mode = vectext::FontVariationMode::MatchAxes,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
@@ -652,6 +725,7 @@ struct TextAdapter {
             .indent_right = request.direction == veccss::Direction::Rtl,
             .trailing_empty_line = request.trailing_empty_line || request.editable,
             .spacing_trim = spacing_trim(request.style.spacing_trim),
+            .autospace = base_spacing,
             .soft_hyphens = request.style.hyphens != veccss::Hyphens::None,
             .allow_synthetic_weight = request.style.allow_synthetic_weight,
             .slant_match = slant(request.style.slant_match),
@@ -660,7 +734,7 @@ struct TextAdapter {
             shape.max_lines = request.max_lines;
             shape.overflow = vectext::TextOverflow::Ellipsis;
         }
-        const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
+        const bool ellipsis = !vertical && request.text_overflow == veccss::TextOverflow::Ellipsis;
         vectext::ShapedParagraph local;
         auto *paragraph = &local;
         if (request.preparation && request.preparation->data) {
@@ -689,13 +763,30 @@ struct TextAdapter {
         result.average_char_width = widths.average;
         result.max_char_width = widths.maximum;
         result.zero_width = widths.zero;
+        result.missing_zero = widths.missing_zero;
         result.x_height = layout.primary_x_height();
         if (!layout.lines().is_empty()) {
             const auto &line = layout.lines()[layout.lines().len() - usize(1)];
             result.last_baseline = Some(veccss::Scalar(line.baseline));
             result.last_line = Some(veccss::Rect { line.logical.x, line.logical.y, line.logical.width, line.logical.height });
         }
-        if (request.editable) {
+        Option<vectext::VerticalLayout> columns;
+        if (vertical) {
+            const auto orientation = request.text_orientation == veccss::TextOrientation::Upright    ? vectext::TextOrientation::Upright
+                                     : request.text_orientation == veccss::TextOrientation::Sideways ? vectext::TextOrientation::Sideways
+                                                                                                     : vectext::TextOrientation::Mixed;
+            columns = Some(layout.vertical_layout(orientation, request.writing_mode == veccss::WritingMode::VerticalRl));
+            result.size = { columns->size.width, columns->size.height };
+            result.last_baseline = None();
+            result.last_line = None();
+            if (request.intrinsic)
+                result.ink = Some(veccss::Rect { 0, 0, result.size.width, result.size.height });
+        }
+        if (request.editable && columns) {
+            result.caret = vertical_caret(*columns, request.cursor);
+            if (request.selection.begin != request.selection.end)
+                result.selection = vertical_boxes(*columns, request.selection);
+        } else if (request.editable) {
             result.caret = text_caret_box(layout, request.cursor);
             if (!result.caret)
                 return Err(veccss::Error::Backend);
@@ -714,6 +805,11 @@ struct TextAdapter {
         }
         const auto append_boxes = [&](auto ranges, auto &output, bool inline_boxes) {
             for (veccss::Index i = 0; usize(i) < ranges.len(); ++i) {
+                if (columns) {
+                    for (const auto &box : vertical_boxes(*columns, ranges[usize(i)].range))
+                        output.push({ i, box, 0 });
+                    continue;
+                }
                 if (!for_text_boxes(layout, ranges[usize(i)].range, inline_boxes, [&](veccss::Rect rect, Scalar hanging_right) {
                         output.push({ i, rect, hanging_right });
                     }))
@@ -742,7 +838,7 @@ struct TextAdapter {
             if (paragraph == &local && request.preparation->bytes != usize())
                 request.preparation->data = Some(veccss::ParagraphPreparation::Storage::make_in(allocator.clone(), rstd::move(local)));
         }
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(full) }));
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result), rstd::move(full), rstd::move(columns) }));
         return Ok(rstd::move(result));
     }
 };
@@ -790,6 +886,32 @@ void apply_clip(Canvas &canvas, const veccss::RoundedClip &clip) {
 
 void draw_glyphs(Canvas &canvas, const Paragraph &data, Point point, Option<TextRange> range, Color color, TextEffects effects = {},
                  TextColors colors = {}, TextDecorations decorations = {}) {
+    if (data.vertical) {
+        const auto &cells = data.vertical->clusters;
+        for (usize i {}; i < cells.len();) {
+            const auto &cell = cells[i++];
+            auto span = cell.range;
+            if (range && (span.start < range->start || span.start >= range->end))
+                continue;
+            const auto &src = cell.source;
+            const auto &dst = cell.bounds;
+            Point origin {};
+            if (cell.upright) {
+                origin = { point.x + dst.x + (dst.width - src.width) / 2 - src.x, point.y + dst.y + (dst.height - src.height) / 2 - src.y };
+            } else {
+                // A continuous sideways run shares one rotation and one paint range.
+                while (i < cells.len() && !cells[i].upright && cells[i].source.y == src.y &&
+                       cells[i].range.start == span.end && (!range || cells[i].range.start < range->end))
+                    span.end = cells[i++].range.end;
+                canvas.save();
+                canvas.transform({ 0, 1, -1, 0, point.x + dst.x + dst.width + src.y, point.y + dst.y - src.x });
+            }
+            canvas.text(TextLayout(data.layout), origin, color, effects, TextColors(colors), TextDecorations(decorations), TextInlineImages(data.inline_images), Some(TextRange(span)));
+            if (!cell.upright)
+                canvas.restore();
+        }
+        return;
+    }
     // Mask and shadow runs must keep the same inline slots as their shaped layout.
     canvas.text(TextLayout(data.layout), point, color, effects, rstd::move(colors), rstd::move(decorations), TextInlineImages(data.inline_images), range);
 }
@@ -824,7 +946,7 @@ void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragra
     const auto scale = paragraph.paint_scale;
     const bool layer = paragraph.paint_opacity < 1;
     const bool scoped = layer || paragraph.clip || scale != 1;
-    const bool grouped = batch && data && !scoped && !paragraph.glyph_mask && (*data)->shadows.is_empty() &&
+    const bool grouped = batch && data && !(*data)->vertical && !scoped && !paragraph.glyph_mask && (*data)->shadows.is_empty() &&
                          (*data)->inline_images.images().is_empty() && (*data)->decorations.spans().is_empty();
     if (grouped) {
         const auto ink = (*data)->layout.ink_bounds();
