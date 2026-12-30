@@ -204,7 +204,7 @@ struct Changes {
             return None();
         }
         const auto visit = ++traversal_id;
-        auto view = ligraph::traversal_view<Vertex, StateError>(
+        auto view = ligraph::view<Vertex, StateError>(
             [](const Vertex &) -> Result<empty, StateError> {
                 return Ok(empty {});
             },
