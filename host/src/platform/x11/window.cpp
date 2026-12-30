@@ -158,7 +158,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     set_icon(icon);
     auto event_mask = ffi::StructureNotifyMask | ffi::PointerMotionMask | ffi::ButtonPressMask |
                       ffi::ButtonReleaseMask | ffi::FocusChangeMask | ffi::EnterWindowMask | ffi::LeaveWindowMask |
-                      ffi::KeyPressMask | ffi::KeyReleaseMask;
+                      ffi::KeyPressMask | ffi::KeyReleaseMask | ffi::ExposureMask;
     api().XSelectInput(native, window_, event_mask);
     if (parent) {
         parent_ = parent;

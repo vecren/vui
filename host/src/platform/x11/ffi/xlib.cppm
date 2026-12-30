@@ -41,6 +41,7 @@ inline constexpr auto alias_CurrentTime = CurrentTime;
 inline constexpr auto alias_DestroyNotify = DestroyNotify;
 inline constexpr auto alias_EnterNotify = EnterNotify;
 inline constexpr auto alias_EnterWindowMask = EnterWindowMask;
+inline constexpr auto alias_ExposureMask = ExposureMask;
 inline constexpr auto alias_FocusChangeMask = FocusChangeMask;
 inline constexpr auto alias_FocusIn = FocusIn;
 inline constexpr auto alias_FocusOut = FocusOut;
@@ -117,6 +118,7 @@ inline constexpr auto alias_XNFilterEvents = XNFilterEvents;
 #undef DestroyNotify
 #undef EnterNotify
 #undef EnterWindowMask
+#undef ExposureMask
 #undef FocusChangeMask
 #undef FocusIn
 #undef FocusOut
@@ -231,6 +233,7 @@ inline constexpr auto CurrentTime = alias_CurrentTime;
 inline constexpr auto DestroyNotify = alias_DestroyNotify;
 inline constexpr auto EnterNotify = alias_EnterNotify;
 inline constexpr auto EnterWindowMask = alias_EnterWindowMask;
+inline constexpr auto ExposureMask = alias_ExposureMask;
 inline constexpr auto FocusChangeMask = alias_FocusChangeMask;
 inline constexpr auto FocusIn = alias_FocusIn;
 inline constexpr auto FocusOut = alias_FocusOut;
