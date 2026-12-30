@@ -178,8 +178,8 @@ struct ReadSelection {
         }
     }
     Option<PointerKey> pointer;
-    Point down;
-    Serial last {};
+    Point last_click_local;
+    Serial last_click_time {};
     Index clicks {};
     bool dragging {}, keeping_selection {}, scroll_pending {};
     compose::EffectLease touch_hold;
@@ -195,6 +195,11 @@ struct ReadSelection {
         return Ok(empty {});
     }
     Point drag_position;
+    void begin_press(PointerKey key, Point position) {
+        pointer = Some(key);
+        drag_position = position;
+        dragging = false;
+    }
     Option<MotionRegistration> scrolling;
     void queue_scroll() {
         if (scroll_pending)
@@ -361,17 +366,15 @@ struct ReadSelection {
         auto transform = snapshot->local_to_surface(id);
         if (!transform || !transform->inverse())
             return;
-        down = transform->inverse()->map(event.position);
-        auto local = snapshot->get(id)->content_position(down);
+        auto local = snapshot->get(id)->content_position(transform->inverse()->map(event.position));
         if (!local)
             return;
         auto at = hit(*local);
         if (!at)
             return;
         claim();
-        (void)session->input().request_focus(Some(UiId(id)));
-        pointer = Some(PointerKey(event.pointer));
-        dragging = false;
+        (void)session->input().request_focus(Some(UiId(id)), FocusDirection::Enter, FocusOrigin::Pointer);
+        begin_press(event.pointer, event.position);
         group().handles_ = true;
         menu = *at;
         pressed_link = None();
@@ -696,9 +699,7 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         claim(true);
         if (first)
             rstd::swap(anchor, cursor);
-        pointer = Some(key);
-        down = event.local;
-        dragging = false;
+        begin_press(key, input.position);
         (void)context.focus();
     } else if (input.type == EventType::PointerDown && input.button == PointerButton::Primary && input.pointer_kind == PointerKind::Mouse) {
         auto at = hit(context.content_position().unwrap_or(event.local));
@@ -711,13 +712,12 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
             clear_parts();
         handles = false;
         (void)context.focus();
-        pointer = Some(key);
-        dragging = false;
+        begin_press(key, input.position);
         auto now = input.sample_time.nanoseconds;
-        auto dx = event.local.x - down.x, dy = event.local.y - down.y;
-        clicks = last && now >= last && now - last < 450000000 && dx * dx + dy * dy < 25 ? clicks % 3 + 1 : 1;
-        last = now;
-        down = event.local;
+        auto dx = event.local.x - last_click_local.x, dy = event.local.y - last_click_local.y;
+        clicks = last_click_time && now >= last_click_time && now - last_click_time < 450000000 && dx * dx + dy * dy < 25 ? clicks % 3 + 1 : 1;
+        last_click_time = now;
+        last_click_local = event.local;
         pressed_link = None();
         if (extending)
             apply(anchor, { id, *at }, group().registrar_.ordered(*this));
@@ -730,10 +730,10 @@ void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
         }
     } else if (pointer && key == *pointer) {
         if (input.type == EventType::PointerMove || input.type == EventType::PointerUp) {
-            auto dx = event.local.x - down.x, dy = event.local.y - down.y;
-            if (dx * dx + dy * dy >= 16)
+            // Measure motion on the surface even if the text scrolls under the pointer.
+            auto dx = input.position.x - drag_position.x, dy = input.position.y - drag_position.y;
+            if (dragging || dx * dx + dy * dy >= 16) {
                 dragging = true;
-            if (dragging) {
                 drag(input.position);
                 drag_position = input.position;
                 queue_scroll();
@@ -823,7 +823,7 @@ struct SelectionBehavior {
         const bool changed = node.options.group.get() != options.group.get() || node.options.region.get() != options.region.get() || node.revision != revision;
         if (changed) {
             node.release();
-            node.last = 0;
+            node.last_click_time = 0;
             node.menu = {};
         }
         const bool repaint = node.options.highlight != options.highlight;

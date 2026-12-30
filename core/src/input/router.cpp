@@ -881,7 +881,8 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
     if (focus_revision_ == ~Serial {})
         rstd::panic("vui focus revision exhausted");
     ++focus_revision_;
-    focus_reveal_ = reveal;
+    // Revealing a pointer target can move it away from the press before release.
+    focus_reveal_ = origin == FocusOrigin::Pointer ? FocusReveal::PreserveScroll : reveal;
     clipboard_pending_.retain([](const ClipboardPending &request) {
         return !request.focus_revision;
     });
