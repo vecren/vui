@@ -56,6 +56,7 @@ inline constexpr auto alias_LeaveWindowMask = LeaveWindowMask;
 inline constexpr auto alias_Mod1Mask = Mod1Mask;
 inline constexpr auto alias_Mod4Mask = Mod4Mask;
 inline constexpr auto alias_MotionNotify = MotionNotify;
+inline constexpr auto alias_NotifyAncestor = NotifyAncestor;
 inline constexpr auto alias_NotifyGrab = NotifyGrab;
 inline constexpr auto alias_NotifyNonlinear = NotifyNonlinear;
 inline constexpr auto alias_NotifyPointer = NotifyPointer;
@@ -132,6 +133,7 @@ inline constexpr auto alias_XNFilterEvents = XNFilterEvents;
 #undef Mod1Mask
 #undef Mod4Mask
 #undef MotionNotify
+#undef NotifyAncestor
 #undef NotifyGrab
 #undef NotifyNonlinear
 #undef NotifyPointer
@@ -246,6 +248,7 @@ inline constexpr auto LeaveWindowMask = alias_LeaveWindowMask;
 inline constexpr auto Mod1Mask = alias_Mod1Mask;
 inline constexpr auto Mod4Mask = alias_Mod4Mask;
 inline constexpr auto MotionNotify = alias_MotionNotify;
+inline constexpr auto NotifyAncestor = alias_NotifyAncestor;
 inline constexpr auto NotifyGrab = alias_NotifyGrab;
 inline constexpr auto NotifyNonlinear = alias_NotifyNonlinear;
 inline constexpr auto NotifyPointer = alias_NotifyPointer;

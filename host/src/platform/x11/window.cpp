@@ -835,7 +835,8 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                     ffi::XEvent next {};
                     api().XPeekEvent(display, &next);
                     if (next.type == ffi::FocusIn && next.xfocus.window == window_ &&
-                        next.xfocus.detail == ffi::NotifyNonlinear && next.xfocus.mode == event.xfocus.mode &&
+                        (next.xfocus.detail == ffi::NotifyNonlinear || next.xfocus.detail == ffi::NotifyAncestor) &&
+                        next.xfocus.mode == event.xfocus.mode &&
                         next.xfocus.serial == event.xfocus.serial)
                         continue;
                 }
