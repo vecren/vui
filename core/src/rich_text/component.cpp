@@ -689,6 +689,7 @@ struct TextAdapter {
         result.average_char_width = widths.average;
         result.max_char_width = widths.maximum;
         result.zero_width = widths.zero;
+        result.x_height = layout.primary_x_height();
         if (!layout.lines().is_empty()) {
             const auto &line = layout.lines()[layout.lines().len() - usize(1)];
             result.last_baseline = Some(veccss::Scalar(line.baseline));
@@ -1119,8 +1120,10 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const auto width = rect.width / paint.crop.width, height = rect.height / paint.crop.height;
         canvas.save();
         canvas.clip(vui::Shape::rectangle(canvas_rect(rect)));
-        if (paint.opacity < 1)
-            canvas.save_layer({ .opacity = static_cast<float>(paint.opacity) });
+        const auto blend = paint.mask ? vui::LayerColorSpace::LinearRgb : self().image_blend_space;
+        const bool composite = paint.opacity < 1 || blend == vui::LayerColorSpace::Srgb;
+        if (composite)
+            canvas.save_layer({ .opacity = static_cast<float>(paint.opacity), .blend_space = blend });
         const auto target = paint.vector_viewport ? canvas_rect(*paint.vector_viewport)
                                                   : canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height });
         if (paint.local) {
@@ -1137,7 +1140,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
                 (*draw)(canvas, source, target);
             }
         }
-        if (paint.opacity < 1)
+        if (composite)
             canvas.restore();
         canvas.restore();
     }
