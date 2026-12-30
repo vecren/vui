@@ -1135,8 +1135,16 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const auto width = vui::Scalar(pixels->width()), height = vui::Scalar(pixels->height());
         const auto x = crop.x * width, y = crop.y * height;
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
-        if (region.width > 0 && region.height > 0)
-            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, modulation, vui::ImageEdges::All, paint.clamp_source, vui::ImageBlend::SourceOver, {}, vui::DrawColorSource::Fixed, snap);
+        if (region.width <= 0 || region.height <= 0)
+            return;
+        const bool composite = !paint.mask && self().image_blend_space == vui::LayerColorSpace::Srgb &&
+                               (paint.opacity < 1 || !pixels->is_opaque());
+        auto &canvas = self().canvas;
+        if (composite)
+            canvas.save_layer({ .opacity = static_cast<float>(paint.opacity), .blend_space = self().image_blend_space });
+        canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, composite ? vui::Color { 1, 1, 1, 1 } : modulation, vui::ImageEdges::All, paint.clamp_source, vui::ImageBlend::SourceOver, {}, vui::DrawColorSource::Fixed, snap);
+        if (composite)
+            canvas.restore();
     }
 }
 }

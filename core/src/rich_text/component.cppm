@@ -35,6 +35,7 @@ struct CssPaintSink {
     Option<Point> pixel_scale;
     LayerColorSpace text_blend_space { LayerColorSpace::LinearRgb };
     Option<ref<RasterLookup>> raster_lookup;
+    LayerColorSpace image_blend_space { LayerColorSpace::LinearRgb };
     void paint(const veccss::Layout &layout, Option<veccss::Rect> viewport = {},
                Option<ref<veccss::Layout::FramePaint>> frames = {},
                Option<ref<veccss::Layout::BorderPaint>> borders = {}, Option<CssTextSelection> selection = {}) const;
