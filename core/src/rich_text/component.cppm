@@ -21,6 +21,7 @@ struct CssTextSelection {
 };
 struct CssPaintSink {
     using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
+    using RasterLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>, veccss::StyleImageUse, ImageRasterTarget)>>;
     using LocalImageLookup = dyn<rstd::Fn<Option<ImageData>(veccss::NodeHandle)>>;
     using LocalVectorImage = dyn<rstd::Fn<void(Canvas &, veccss::NodeHandle, Rect)>>;
     using VectorImage = dyn<rstd::Fn<void(Canvas &, ref<str>, Rect)>>;
@@ -33,6 +34,7 @@ struct CssPaintSink {
     Option<ref<VectorImage>> mask_vector;
     Option<Point> pixel_scale;
     LayerColorSpace text_blend_space { LayerColorSpace::LinearRgb };
+    Option<ref<RasterLookup>> raster_lookup;
     void paint(const veccss::Layout &layout, Option<veccss::Rect> viewport = {},
                Option<ref<veccss::Layout::FramePaint>> frames = {},
                Option<ref<veccss::Layout::BorderPaint>> borders = {}, Option<CssTextSelection> selection = {}) const;

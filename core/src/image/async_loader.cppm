@@ -37,6 +37,7 @@ struct AsyncImageSample {
     // A smaller fallback can be Ready while another decode is still needed.
     bool sufficient {};
     bool resident_bound {};
+    bool animated {};
 
     auto stamp() const -> AsyncImageStamp;
 };
@@ -48,6 +49,11 @@ struct AsyncImageRequest {
 };
 
 class AsyncImageInput {
+    struct Raster {
+        ImageData image;
+        ImageRasterSpec spec;
+    };
+    Option<Raster> raster_;
     Option<rstd::bytes::Bytes> bytes_;
     Option<rstd::io::ReadRange> range_;
 
@@ -56,6 +62,8 @@ class AsyncImageInput {
   public:
     explicit AsyncImageInput(rstd::bytes::Bytes bytes);
     explicit AsyncImageInput(rstd::io::ReadRange range);
+    // A display variant of an already decoded image. Use a distinct key for each raster spec.
+    AsyncImageInput(const ImageData &image, ImageRasterSpec spec);
     auto clone() const -> AsyncImageInput;
     auto decode(const ImageDecodeSpec &spec,
                 rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode)) const
@@ -102,8 +110,10 @@ struct AsyncImageSource {
     struct Open {
         using Callback = rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>;
         Option<Box<Callback>> callback;
+        Option<Arc<AsyncImageInput>> input;
         Open() = default;
         Open(Box<Callback> value) : callback(Some(rstd::move(value))) {}
+        Open(AsyncImageInput value) : input(Some(Arc<AsyncImageInput>::make_in(image_allocator(ImageMemoryKind::Control), rstd::move(value)))) {}
     };
     using Decode = rstd::dyn<Fn<Result<DecodedImage, ImageReadError>(
         const AsyncImageInput &, const ImageDecodeSpec &, rstd::alloc::SharedAllocator, const AsyncImageCancellation &)>>;

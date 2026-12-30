@@ -63,6 +63,8 @@ using vecdraw::ImageMipLevel;
 using vecdraw::ImageMipmapSampling;
 using vecdraw::ImagePlacement;
 using vecdraw::ImageRadialFill;
+using vecdraw::ImageRasterSpec;
+using vecdraw::ImageRasterTarget;
 using vecdraw::ImageRegion;
 using vecdraw::ImageRegionUpdate;
 using vecdraw::ImageResidentRef;

@@ -101,8 +101,12 @@ auto earlier(const AsyncImageRequest &a, const AsyncImageRequest &b, Index width
 
 AsyncImageInput::AsyncImageInput(Bytes bytes) : bytes_(Some(rstd::move(bytes))) {}
 AsyncImageInput::AsyncImageInput(ReadRange range) : range_(Some(rstd::move(range))) {}
+AsyncImageInput::AsyncImageInput(const ImageData &image, ImageRasterSpec spec)
+    : raster_(Some(Raster { image.without_metadata(), spec })) {}
 
 auto AsyncImageInput::clone() const -> AsyncImageInput {
+    if (raster_)
+        return AsyncImageInput(raster_->image, raster_->spec);
     if (bytes_)
         return AsyncImageInput(bytes_->clone());
     if (range_)
@@ -112,6 +116,15 @@ auto AsyncImageInput::clone() const -> AsyncImageInput {
 
 auto AsyncImageInput::decode(const ImageDecodeSpec &spec, SharedAllocator working) const
     -> Result<DecodedImage, ImageReadError> {
+    if (raster_) {
+        const auto &source = raster_->image;
+        if (!source.valid() || spec.max_width || spec.max_height || spec.cover || spec.compress_texture)
+            return Err(ImageReadError { ImageReadStage::InvalidInput });
+        auto result = source.rasterized(raster_->spec, spec.options.max_decoded_bytes);
+        if (!result)
+            return Err(ImageReadError { ImageReadStage::Pixels, {}, Some(result.unwrap_err()) });
+        return Ok(DecodedImage { rstd::move(result).unwrap(), source.width(), source.height() });
+    }
     if (bytes_)
         return ImageReader::decode_frame(bytes_->clone(), spec, rstd::move(working));
     if (range_)
@@ -765,8 +778,11 @@ struct AsyncImageLoaderState {
         if (!usable(request))
             return {};
         auto state = local.lock().unwrap();
-        if (const auto entry = state->sources.get(key))
-            return state->sample(**entry, request);
+        if (const auto entry = state->sources.get(key)) {
+            auto sample = state->sample(**entry, request);
+            sample.animated = (**entry).playback.is_some();
+            return sample;
+        }
         return { AsyncImageState::Pending };
     }
 
@@ -1213,7 +1229,9 @@ auto AsyncImageLoader::watch(ImageKey key, AsyncImageRequest request, Option<Asy
         if (fetch) {
             ++entry.fetching;
             if (!entry.source) {
-                if (!source->open.callback)
+                if (source->open.input)
+                    entry.input = source->open.input.take();
+                else if (!source->open.callback)
                     entry.stream = Some(Stream {});
                 entry.retain_cpu = source->retain_cpu;
                 entry.retain_gpu = source->retain_gpu;

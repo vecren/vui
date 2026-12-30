@@ -1084,6 +1084,10 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         return;
     }
     Option<vui::ImageData> pixels;
+    const auto crop = paint.crop;
+    const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
+    const bool clipped = crop.x != 0 || crop.y != 0 || crop.width != 1 || crop.height != 1;
+    const bool snap = sampling == vui::ImageSampling::Linear && !paint.mask && !paint.local && !clipped;
     const auto &image_lookup = paint.mask && self().mask_lookup ? self().mask_lookup : self().lookup;
     const auto &vector_lookup = paint.mask && self().mask_vector ? self().mask_vector : self().vector;
     if (paint.local) {
@@ -1091,6 +1095,17 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
             auto lookup = *self().local;
             pixels = (*lookup)(*paint.local);
         }
+    } else if (self().raster_lookup && crop.width > 0 && crop.height > 0) {
+        const auto scale = self().pixel_scale ? *self().pixel_scale : vui::Point { 1, 1 };
+        const auto transform = self().canvas.local_transform();
+        auto destination = canvas_rect(rect);
+        if (snap)
+            destination = vecdraw::image_raster_destination(destination, transform, scale.x, scale.y);
+        const auto sx = f64(transform.a * scale.x).hypot(f64(transform.b * scale.y)).to_primitive();
+        const auto sy = f64(transform.c * scale.x).hypot(f64(transform.d * scale.y)).to_primitive();
+        const vui::Size size { destination.width * sx / crop.width, destination.height * sy / crop.height };
+        auto lookup = *self().raster_lookup;
+        pixels = (*lookup)(source, paint.mask ? veccss::StyleImageUse::Mask : veccss::StyleImageUse::Background, vui::ImageRasterTarget { size, clipped, sampling });
     } else if (image_lookup) {
         auto lookup = *image_lookup;
         pixels = (*lookup)(source);
@@ -1118,12 +1133,8 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
     }
     if (pixels) {
         const auto width = vui::Scalar(pixels->width()), height = vui::Scalar(pixels->height());
-        const auto crop = paint.crop;
         const auto x = crop.x * width, y = crop.y * height;
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
-        const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
-        const bool snap = sampling == vui::ImageSampling::Linear && !paint.mask && !paint.local &&
-                          x == 0 && y == 0 && region.width == width && region.height == height;
         if (region.width > 0 && region.height > 0)
             self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, modulation, vui::ImageEdges::All, paint.clamp_source, vui::ImageBlend::SourceOver, {}, vui::DrawColorSource::Fixed, snap);
     }
