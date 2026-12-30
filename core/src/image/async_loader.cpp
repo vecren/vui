@@ -366,6 +366,10 @@ struct DecodeTask {
             (**cached.store)(*out.decoded);
         if (source.compress_texture && !cancel.cancelled())
             out.decoded->compress_texture();
+        else if (source.generate_mipmaps && !out.animation && !cancel.cancelled()) {
+            if (auto image = out.decoded->image.mipmapped(spec.options.max_decoded_bytes))
+                out.decoded->image = rstd::move(image).unwrap();
+        }
         return Ok(rstd::move(out));
     }
 };

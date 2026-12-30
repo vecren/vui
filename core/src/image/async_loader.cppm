@@ -122,6 +122,8 @@ struct AsyncImageSource {
     Option<Box<Decode>> decode;
     // Applied to the display result after custom decode, validation and disk cache callbacks.
     bool compress_texture {};
+    // Generate mip levels for completed static rasters within max_decoded_bytes.
+    bool generate_mipmaps {};
     // Cached animation frames inherit retain_gpu unless the source specifies a separate policy.
     Option<bool> retain_animation_gpu;
     ImagePlayback playback { ImagePlayback::Still };

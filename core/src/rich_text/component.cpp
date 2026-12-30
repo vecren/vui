@@ -1122,8 +1122,10 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const auto x = crop.x * width, y = crop.y * height;
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
         const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
+        const bool snap = sampling == vui::ImageSampling::Linear && !paint.mask && !paint.local &&
+                          x == 0 && y == 0 && region.width == width && region.height == height;
         if (region.width > 0 && region.height > 0)
-            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, modulation);
+            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, modulation, vui::ImageEdges::All, false, vui::ImageBlend::SourceOver, {}, vui::DrawColorSource::Fixed, snap);
     }
 }
 }
