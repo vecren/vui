@@ -69,6 +69,7 @@ auto requested_scale(const AsyncImageRequest &request, Index width, Index height
 auto decode_spec(const AsyncImageSource &source, const AsyncImageRequest &request) -> ImageDecodeSpec {
     ImageDecodeSpec spec { .options = source.options, .allow_gif_first_frame = source.playback == ImagePlayback::FirstFrame || (source.playback == ImagePlayback::Still && source.allow_gif_first_frame) };
     spec.options.density = request.configuration.density;
+    spec.raster = source.raster;
     if (covers_bounds(request)) {
         spec.cover = Some(ImageCoverTarget { request.configuration.pixel_width, request.configuration.pixel_height });
     } else {
@@ -209,9 +210,12 @@ struct IncrementalWork {
 
 struct DecodeOutput {
     Option<DecodedImage> decoded;
+    Option<PreparedImage> prepared;
+    bool validated {};
     Option<IncrementalWork> incremental;
     Index width {}, height {};
     bool partial {};
+    bool awaiting_raster {};
     Option<ImageRegionUpdate> dirty;
     Option<ImageAnimation> animation;
     Duration duration {};
@@ -289,6 +293,10 @@ auto acquire_decode_slot(const Semaphore &slots, const AsyncImageCancellation &c
 
 struct DecodeTask {
     Option<IncrementalWork> incremental;
+    Option<Bytes> prepare;
+    Option<PreparedImage> prepared;
+    Option<ImageRasterSpec> raster;
+    bool resume_rows {};
     Option<ImageAnimation> animation;
     ImageAnimationCache cache;
 
@@ -309,21 +317,31 @@ struct DecodeTask {
             auto &work = *incremental;
             out.partial = !work.final_input;
             if (!work.reader) {
-                auto made = IncrementalImageReader::make(spec, working.clone());
+                auto made = IncrementalImageReader::make(spec, working.clone(), source.defer_raster);
                 if (made)
                     work.reader = Some(rstd::move(made).unwrap());
                 else if (made.unwrap_err().stage != ImageReadStage::Unsupported)
                     return Err(made.unwrap_err().stage);
             }
             if (work.reader) {
+                if (resume_rows) {
+                    auto selected = work.reader->select_raster(raster);
+                    if (!selected)
+                        return Err(selected.unwrap_err().stage);
+                }
                 auto progress = work.reader->advance(work.final_input ? work.final_input->as_slice() : work.prefix.as_slice(), !out.partial);
                 if (progress) {
                     out.width = progress->intrinsic_width;
                     out.height = progress->intrinsic_height;
+                    out.awaiting_raster = progress->awaiting_raster;
+                    if (progress->validated) {
+                        out.validated = true;
+                        return Ok(rstd::move(out));
+                    }
                     out.decoded = progress->frame.take();
                     if (out.decoded)
                         out.dirty = Some(ImageRegionUpdate { 0, progress->x, progress->y, progress->width, progress->height });
-                    if (out.partial) {
+                    if (out.partial || out.awaiting_raster) {
                         out.incremental = incremental.take();
                         return Ok(rstd::move(out));
                     }
@@ -337,6 +355,13 @@ struct DecodeTask {
         }
         if (!input)
             return Err(ImageReadStage::InvalidInput);
+        if (prepared && !raster) {
+            auto finished = rstd::move(*prepared).finish();
+            if (!finished)
+                return Err(finished.unwrap_err().stage);
+            out.validated = true;
+            return Ok(rstd::move(out));
+        }
         AsyncImageCacheLookup cached;
         if (source.lookup) {
             cached = (**source.lookup)(spec, working.clone());
@@ -347,14 +372,27 @@ struct DecodeTask {
         if (hit)
             out.decoded = cached.hit.take();
         if (!out.decoded) {
-            auto result = source.decode ? (**source.decode)(*input, spec, working.clone(), cancel)
-                                        : input->decode(spec, working.clone());
+            Option<ImageReadStage> failure;
+            if (prepare) {
+                auto opened = PreparedImage::open(prepare.take().unwrap(), spec, working.clone());
+                if (opened) {
+                    out.prepared = Some(rstd::move(opened).unwrap());
+                    return Ok(rstd::move(out));
+                }
+                failure = Some(opened.unwrap_err().stage);
+            } else {
+                auto result = prepared        ? rstd::move(*prepared).decode(*raster)
+                              : source.decode ? (**source.decode)(*input, spec, working.clone(), cancel)
+                                              : input->decode(spec, working.clone());
+                if (result)
+                    out.decoded = Some(rstd::move(result).unwrap());
+                else
+                    failure = Some(result.unwrap_err().stage);
+            }
             if (cancel.cancelled())
                 return Err(ImageReadStage::Cancelled);
-            if (result)
-                out.decoded = Some(rstd::move(result).unwrap());
-            else if (!source.decode && source.playback != ImagePlayback::Still &&
-                     result.unwrap_err().stage == ImageReadStage::Unsupported) {
+            if (failure && !source.decode && source.playback != ImagePlayback::Still &&
+                *failure == ImageReadStage::Unsupported) {
                 auto opened = input->open_animation(spec, rstd::move(working), ImageAnimationLoop::Source, rstd::move(cache));
                 if (!opened)
                     return Err(opened.unwrap_err().stage);
@@ -367,8 +405,8 @@ struct DecodeTask {
                 out.decoded = Some(rstd::move((**first).frame));
                 if (source.playback == ImagePlayback::Animated)
                     out.animation = Some(rstd::move(opened).unwrap());
-            } else
-                return Err(result.unwrap_err().stage);
+            } else if (failure)
+                return Err(*failure);
         }
         if (source.validate) {
             auto checked = (**source.validate)();
@@ -484,6 +522,7 @@ struct Stream {
     Option<Instant> next;
     Option<ImageReadStage> failure;
     bool unsupported {};
+    bool awaiting_raster {};
     Serial received {};
 };
 
@@ -506,6 +545,9 @@ struct Entry {
     Option<Arc<AsyncImageInput>> input;
     Option<ImageJob> job;
     Option<Stream> stream;
+    Option<PreparedImage> prepared;
+    Option<ImageRasterSpec> raster;
+    bool selected {}, validated {};
     Option<Playback> playback;
     bool playing { true };
     Serial touch {};
@@ -515,6 +557,10 @@ struct Entry {
     bool retain_cpu { true };
     bool retain_gpu { true };
     bool retain_animation_gpu { true };
+
+    auto awaiting_raster() const -> bool {
+        return prepared || (stream && stream->awaiting_raster);
+    }
 
     auto decode_error(const AsyncImageRequest &request) const -> Option<ImageReadStage> {
         for (const auto &previous : failed.as_slice())
@@ -569,6 +615,10 @@ struct LoaderState {
         if (entry.playback && entry.playback->current && same_request(entry.playback->request, request, entry.width, entry.height))
             return { AsyncImageState::Ready, Some(ImageData(*entry.playback->current)), None(), entry.width, entry.height, {}, true };
         const auto error = entry.open_error ? entry.open_error : entry.decode_error(request);
+        if (!error && (entry.awaiting_raster() || entry.validated))
+            return { .status = entry.validated ? AsyncImageState::Validated : AsyncImageState::AwaitingRaster,
+                     .intrinsic_width = entry.width,
+                     .intrinsic_height = entry.height };
         if (auto selected = best(entry, request)) {
             const auto &variant = entry.variants[*selected];
             const bool sufficient = !(variant.scale < requested_scale(request, entry.width, entry.height));
@@ -585,7 +635,9 @@ struct LoaderState {
     }
 
     auto pending(const Entry &entry) const -> Option<AsyncImageRequest> {
-        if (entry.stream && !entry.input && (entry.stream->unsupported || entry.stream->failure || entry.stream->pending.len() == usize() || entry.stream->next))
+        if ((entry.awaiting_raster() && !entry.selected) || entry.validated)
+            return None();
+        if (entry.stream && !entry.input && !entry.selected && (entry.stream->unsupported || entry.stream->failure || entry.stream->pending.len() == usize() || entry.stream->next))
             return None();
         Option<AsyncImageRequest> next;
         for (const auto &item : entry.observations.as_slice()) {
@@ -699,9 +751,10 @@ struct LoaderState {
         }
         if (entry.stream && out.decoded && out.dirty)
             out.decoded->image.set_update(entry.stream->preview ? &*entry.stream->preview : nullptr, out.dirty->x, out.dirty->y, out.dirty->width, out.dirty->height, out.partial);
-        if (entry.stream && (out.partial || (result.error && !entry.input))) {
+        if (entry.stream && (out.partial || out.awaiting_raster || (result.error && !entry.input))) {
             auto &stream = *entry.stream;
             stream.work = out.incremental.take();
+            stream.awaiting_raster = out.awaiting_raster;
             if (result.error)
                 stream.failure = result.error;
             stream.unsupported = !stream.work;
@@ -711,11 +764,22 @@ struct LoaderState {
             }
             if (out.decoded) {
                 stream.preview = Some(out.decoded->image.with_gpu_retention(entry.retain_gpu));
-                stream.next = Instant::now().checked_add(Duration::from_millis(u64(120)));
+                stream.next = Instant::now().checked_add(Duration::from_millis(u64((*entry.source)->preview_interval_ms)));
             }
             return;
         }
         entry.stream = None();
+        if (out.prepared) {
+            const auto size = out.prepared->dimensions();
+            entry.width = size.width;
+            entry.height = size.height;
+            entry.prepared = out.prepared.take();
+            return;
+        }
+        if (out.validated) {
+            entry.validated = true;
+            return;
+        }
         if (!out.decoded) {
             entry.failed.push({ job.decode.take().unwrap(), result.error.unwrap_or(ImageReadStage::Io) });
             return;
@@ -860,6 +924,11 @@ struct AsyncImageLoaderState {
         if (entry.input || entry.stream) {
             const auto spec = decode_spec(**entry.source, request);
             DecodeTask task;
+            if (entry.prepared) {
+                task.prepared = entry.prepared.take();
+                task.raster = entry.raster.take();
+                entry.selected = false;
+            }
             if (entry.stream) {
                 auto &stream = *entry.stream;
                 if (entry.input && stream.failure) {
@@ -869,8 +938,14 @@ struct AsyncImageLoaderState {
                 }
                 if (!entry.input || stream.work) {
                     auto work = stream.work.take().unwrap_or(IncrementalWork {});
+                    if (stream.awaiting_raster) {
+                        task.resume_rows = true;
+                        task.raster = entry.raster.take();
+                        stream.awaiting_raster = entry.selected = false;
+                    }
                     if (entry.input) {
-                        work.final_input = stream.complete.take();
+                        if (!work.final_input)
+                            work.final_input = stream.complete.take();
                         work.prefix = BytesMut::make();
                     } else {
                         if (work.prefix.try_reserve(stream.pending.len()).is_err()) {
@@ -881,6 +956,9 @@ struct AsyncImageLoaderState {
                         stream.pending.clear();
                     }
                     task.incremental = Some(rstd::move(work));
+                } else if ((*entry.source)->defer_raster && !(*entry.source)->decode && !(*entry.source)->lookup &&
+                           !(*entry.source)->validate && !spec.raster && !spec.cover && !spec.max_width && !spec.max_height) {
+                    task.prepare = stream.complete.take();
                 }
             }
             if (entry.playback && same_request(entry.playback->request, request, entry.width, entry.height))
@@ -926,6 +1004,9 @@ struct AsyncImageLoaderState {
                     cancel.push(entry->job->cancel.clone());
                 entry->source = None();
                 entry->stream = None();
+                entry->prepared = None();
+                entry->raster = None();
+                entry->selected = entry->validated = false;
                 if (entry->playback) {
                     for (const auto &variant : entry->variants.as_slice())
                         (void)state->retained.take(variant.cache_key);
@@ -1288,6 +1369,22 @@ void AsyncImageLoader::finish(const ImageKey &key, Bytes complete) {
         entry.stream->complete = Some(complete.clone());
         entry.input = Some(Arc<AsyncImageInput>::make_in(image_allocator(ImageMemoryKind::Control),
                                                          AsyncImageInput(rstd::move(complete))));
+        local->dirty = true;
+    }
+    (*state_->inbox->wake)();
+}
+
+void AsyncImageLoader::select_raster(const ImageKey &key, Option<ImageRasterSpec> raster) {
+    {
+        auto local = state_->local.lock().unwrap();
+        auto slot = local->sources.get_mut(key);
+        if (!slot || (**slot).selected)
+            return;
+        auto &entry = **slot;
+        if (!entry.awaiting_raster())
+            return;
+        entry.raster = raster;
+        entry.selected = true;
         local->dirty = true;
     }
     (*state_->inbox->wake)();

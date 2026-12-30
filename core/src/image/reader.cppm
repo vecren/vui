@@ -47,6 +47,8 @@ struct ImageDecodeSpec {
     Option<ImageCoverTarget> cover;
     // Compress decoded images and retained animation frames after scaling. Streaming frames stay RGBA.
     bool compress_texture {};
+    // Exact physical output size for a display raster, exclusive with cover and bounds.
+    Option<ImageRasterSpec> raster;
     auto operator==(const ImageDecodeSpec &) const -> bool = default;
 };
 struct DecodedImage {
@@ -70,11 +72,31 @@ struct ImageDecoder {
     using Funcs = rstd::TraitFuncs<&T::decode>;
 };
 #if !(defined(__wasm32__) && __is_target_os(unknown))
+class PreparedImage {
+    struct State;
+    using Storage = ::alloc::boxed::Box<State, rstd::alloc::SharedAllocator>;
+    Option<Storage> state_;
+    explicit PreparedImage(Storage state);
+
+  public:
+    PreparedImage(PreparedImage &&other) noexcept;
+    auto operator=(PreparedImage &&other) noexcept -> PreparedImage &;
+    ~PreparedImage();
+    static auto open(rstd::bytes::Bytes bytes, const ImageDecodeSpec &spec,
+                     rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
+        -> Result<PreparedImage, ImageReadError>;
+    auto dimensions() const -> ImageCoverTarget;
+    auto decode(ImageRasterSpec raster) && -> Result<DecodedImage, ImageReadError>;
+    auto finish() && -> Result<empty, ImageReadError>;
+};
+
 struct IncrementalImageUpdate {
     Index intrinsic_width {}, intrinsic_height {};
     Option<DecodedImage> frame;
     Index x {}, y {}, width {}, height {};
     bool complete {};
+    bool awaiting_raster {};
+    bool validated {};
 };
 
 class IncrementalImageReader {
@@ -89,8 +111,10 @@ class IncrementalImageReader {
     ~IncrementalImageReader();
 
     static auto make(const ImageDecodeSpec &spec,
-                     rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
+                     rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode),
+                     bool defer_raster = false)
         -> Result<IncrementalImageReader, ImageReadError>;
+    auto select_raster(Option<ImageRasterSpec> raster) -> Result<empty, ImageReadError>;
     // Supply the entire growing prefix. Frames own their pixels and may outlive the reader.
     auto advance(slice<u8> prefix, bool final) -> Result<IncrementalImageUpdate, ImageReadError>;
 };

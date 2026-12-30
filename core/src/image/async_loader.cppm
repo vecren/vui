@@ -17,6 +17,8 @@ enum class AsyncImageState { Absent,
                              Pending,
                              Metadata,
                              Partial,
+                             AwaitingRaster,
+                             Validated,
                              Ready,
                              Failed };
 
@@ -137,6 +139,11 @@ struct AsyncImageSource {
     // Cached animation frames inherit retain_gpu unless the source specifies a separate policy.
     Option<bool> retain_animation_gpu;
     ImagePlayback playback { ImagePlayback::Still };
+    // For push inputs, pause after opening a static image until select_raster supplies the paint size.
+    bool defer_raster {};
+    Option<ImageRasterSpec> raster;
+    // Minimum delay between partial frames. Metadata and final input bypass it.
+    unsigned preview_interval_ms { 120 };
 };
 
 struct AsyncImageLoaderOptions {
@@ -187,6 +194,8 @@ class AsyncImageLoader {
     // Feed disjoint pieces, then supply the authoritative complete input once.
     void append(const ImageKey &key, rstd::bytes::Bytes chunk);
     void finish(const ImageKey &key, rstd::bytes::Bytes complete);
+    // A missing target validates the stream without retaining display pixels.
+    void select_raster(const ImageKey &key, Option<ImageRasterSpec> raster);
     void set_playing(const ImageKey &key, bool playing);
     void advance();
     // Cancels work and invalidates outstanding leases for one source.
