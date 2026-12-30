@@ -943,6 +943,9 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         case veccss::Layout::MaskOp::BeginLayer:
             canvas.save_layer({ .mask = MaskMode::Alpha, .blend_space = LayerColorSpace::Srgb });
             break;
+        case veccss::Layout::MaskOp::BeginLuminance:
+            canvas.save_layer({ .mask = MaskMode::Luminance });
+            break;
         case veccss::Layout::MaskOp::BeginSubtract:
             canvas.save_layer({ .mask = MaskMode::InverseAlpha });
             break;
@@ -1110,7 +1113,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         auto lookup = *image_lookup;
         pixels = (*lookup)(source);
     }
-    const bool vector = paint.local ? self().local_vector.is_some() : vector_lookup.is_some();
+    const bool vector = paint.local ? self().local_vector.is_some() : vector_lookup.is_some() || (paint.mask_reference && self().mask_reference);
     if (!pixels && vector && paint.crop.width > 0 && paint.crop.height > 0) {
         auto &canvas = self().canvas;
         const auto width = rect.width / paint.crop.width, height = rect.height / paint.crop.height;
@@ -1124,8 +1127,15 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
             auto draw = *self().local_vector;
             (*draw)(canvas, *paint.local, target);
         } else {
-            auto draw = *vector_lookup;
-            (*draw)(canvas, source, target);
+            bool referenced = false;
+            if (paint.mask_reference && self().mask_reference) {
+                auto resolve = *self().mask_reference;
+                referenced = (*resolve)(canvas, source, target, *paint.mask_reference);
+            }
+            if (!referenced && vector_lookup) {
+                auto draw = *vector_lookup;
+                (*draw)(canvas, source, target);
+            }
         }
         if (paint.opacity < 1)
             canvas.restore();
