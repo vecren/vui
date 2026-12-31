@@ -46,7 +46,7 @@ void Win32Window::emit(State &state, InputEvent event, bool native_time) {
 
 void Win32Window::mouse_move(ffi::POINT cursor, bool entered) {
     auto state = state_.lock().unwrap();
-    mouse_position_ = point(cursor, state->dpi);
+    mouse_position_ = logical_point(cursor, state->dpi);
     if (entered) {
         InputEvent enter;
         enter.type = EventType::WindowPointerEnter;
@@ -275,6 +275,10 @@ void Win32Window::command(Command &value) {
     case Command::Kind::Synchronize:
         value.succeeded = true;
         break;
+    case Command::Kind::Desktop:
+        value.desktop->result = (*value.desktop->operation)(desktop_);
+        value.succeeded = true;
+        break;
     case Command::Kind::Deactivate:
         desktop_.close();
         text_.close(window_);
@@ -285,6 +289,7 @@ void Win32Window::command(Command &value) {
         }
         clear_mouse_requests();
         (void)update_mouse_capture(window_);
+        ffi::ShowWindow(window_, ffi::SW_HIDE);
         value.succeeded = true;
         break;
     case Command::Kind::Resize: {
@@ -455,7 +460,7 @@ void Win32Window::text(State &state, unsigned value) {
 }
 
 auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam, ffi::LPARAM lparam) -> ffi::LRESULT {
-    if (desktop_.message(message))
+    if (desktop_.message(message, wparam, lparam))
         return 0;
     if (message == ffi::msg_presentation_alpha) {
         apply_presentation_alpha(wparam != 0);
@@ -721,7 +726,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         }
         {
             auto state = state_.lock().unwrap();
-            mouse_position_ = point({ ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) }, state->dpi);
+            mouse_position_ = logical_point({ ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) }, state->dpi);
             event.position = mouse_position_;
             event.modifiers = modifiers();
             emit(*state, rstd::move(event), true);
@@ -833,13 +838,14 @@ auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
         self.desktop_.close();
         ffi::DestroyWindow(self.window_);
     }
+    self.state_.lock().unwrap()->opened = false;
     self.changed_.notify();
     return 0;
 }
 
 Win32Window::~Win32Window() {
     if (thread_) {
-        if (thread_id_)
+        if (thread_id_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT)
             ffi::PostThreadMessageW(thread_id_, ffi::WM_QUIT, 0, 0);
         ffi::WaitForSingleObject(thread_, ffi::INFINITE);
         ffi::CloseHandle(thread_);
@@ -879,6 +885,7 @@ auto Win32Window::snapshot() const -> Win32Snapshot {
     Win32Snapshot result { state->input.take(), state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized, corners(*state) };
     state->dropped = 0;
     state->redraw = false;
+    state->close_requested = false;
     ffi::ResetEvent(changed_.event);
     result.desktop = desktop_.take_events();
     return result;
@@ -905,7 +912,7 @@ auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial g
 }
 
 auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option<TextInputState> *text,
-                          NativeTextInputResult *text_result) const -> bool {
+                          NativeTextInputResult *text_result, DesktopCall *desktop) const -> bool {
     if (!window_ || !alive())
         return false;
     auto done = ffi::CreateEventW(nullptr, true, false, nullptr);
@@ -913,6 +920,7 @@ auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option
         return false;
     Command command { kind, done, x, y, enabled };
     command.text = text;
+    command.desktop = desktop;
     bool queued {};
     {
         auto pending = pending_command_.lock().unwrap();

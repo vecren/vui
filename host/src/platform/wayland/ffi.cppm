@@ -270,6 +270,7 @@ using ::wl_compositor;
 inline const auto &wl_compositor_interface = ::vui_wl_compositor_interface;
 using ::wl_display;
 using ::wl_buffer;
+using ::wl_buffer_listener;
 using ::wl_region;
 using ::wl_shm;
 using ::wl_shm_pool;
@@ -382,6 +383,7 @@ auto wl_display_prepare_read(::wl_display *display) -> int {
 auto wl_display_read_events(::wl_display *display) -> int { return vui_wayland_api().wl_display_read_events(display); }
 void wl_display_cancel_read(::wl_display *display) { vui_wayland_api().wl_display_cancel_read(display); }
 auto wl_display_roundtrip(::wl_display *display) -> int { return vui_wayland_api().wl_display_roundtrip(display); }
+auto wl_display_sync(::wl_display *display) -> wl_callback * { return ::wl_display_sync(display); }
 auto wl_display_get_registry(::wl_display *d) -> decltype(::wl_display_get_registry(d)) {
     return ::wl_display_get_registry(d);
 }
@@ -416,6 +418,9 @@ auto wl_shm_argb_buffer(wl_shm_pool *pool, int32_t offset, int32_t width, int32_
 }
 void wl_shm_pool_destroy(wl_shm_pool *pool) { ::wl_shm_pool_destroy(pool); }
 void wl_shm_destroy(wl_shm *shm) { ::wl_shm_destroy(shm); }
+auto wl_buffer_add_listener(wl_buffer *buffer, const wl_buffer_listener *listener, void *data) -> int {
+    return ::wl_buffer_add_listener(buffer, listener, data);
+}
 void wl_buffer_destroy(wl_buffer *buffer) { ::wl_buffer_destroy(buffer); }
 void wl_subcompositor_destroy(wl_subcompositor *subcompositor) { ::wl_subcompositor_destroy(subcompositor); }
 auto wl_subsurface_create(wl_subcompositor *subcompositor, wl_surface *surface, wl_surface *parent)
@@ -548,8 +553,19 @@ void offer_receive(wl_data_offer *offer, const char *type, int fd) { ::wl_data_o
 void offer_accept(wl_data_offer *offer, uint32_t serial, const char *type) {
     ::wl_data_offer_accept(offer, serial, type);
 }
+using ::WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+auto offer_has_actions(wl_data_offer *offer) -> bool {
+    return ::wl_data_offer_get_version(offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION;
+}
+void offer_copy(wl_data_offer *offer) {
+    constexpr auto copy = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+    ::wl_data_offer_set_actions(offer, copy, copy);
+}
+void offer_finish(wl_data_offer *offer) { ::wl_data_offer_finish(offer); }
 void destroy_offer(wl_data_offer *offer) { ::wl_data_offer_destroy(offer); }
 
+using ::xdg_popup;
+using ::xdg_popup_listener;
 using ::xdg_surface;
 using ::xdg_surface_listener;
 using ::xdg_toplevel;
@@ -592,6 +608,27 @@ void xdg_surface_destroy(::xdg_surface *s) { ::xdg_surface_destroy(s); }
 auto xdg_surface_get_toplevel(::xdg_surface *s) -> decltype(::xdg_surface_get_toplevel(s)) {
     return ::xdg_surface_get_toplevel(s);
 }
+auto create_popup(xdg_wm_base *shell, xdg_surface *surface, xdg_surface *parent,
+                  int32_t x, int32_t y, int32_t width, int32_t height) -> xdg_popup * {
+    auto *positioner = ::xdg_wm_base_create_positioner(shell);
+    if (!positioner)
+        return nullptr;
+    ::xdg_positioner_set_size(positioner, width, height);
+    ::xdg_positioner_set_anchor_rect(positioner, x, y, 1, 1);
+    ::xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    ::xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    ::xdg_positioner_set_constraint_adjustment(positioner,
+                                               XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                                                   XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    auto *popup = ::xdg_surface_get_popup(surface, parent, positioner);
+    ::xdg_positioner_destroy(positioner);
+    return popup;
+}
+auto listen(xdg_popup *popup, const xdg_popup_listener *listener, void *data) -> int {
+    return ::xdg_popup_add_listener(popup, listener, data);
+}
+void grab(xdg_popup *popup, wl_seat *seat, uint32_t serial) { ::xdg_popup_grab(popup, seat, serial); }
+void destroy(xdg_popup *popup) { ::xdg_popup_destroy(popup); }
 void xdg_surface_ack_configure(::xdg_surface *s, uint32_t serial) { ::xdg_surface_ack_configure(s, serial); }
 void xdg_surface_geometry(::xdg_surface *surface, int32_t x, int32_t y, int32_t width, int32_t height) {
     ::xdg_surface_set_window_geometry(surface, x, y, width, height);

@@ -32,7 +32,7 @@ class EmbeddedWindow {
     auto link() const -> Option<rstd::sync::Arc<EmbedLink>> {
         return link_ ? Some(link_->clone()) : None<rstd::sync::Arc<EmbedLink>>();
     }
-    auto wait_for_events(Index milliseconds, int wake_fd, bool redraw) -> Result<empty, gpu::Error>;
+    auto wait_for_events(Index milliseconds, int wake_fd, bool redraw, int runtime_fd = -1) -> Result<empty, gpu::Error>;
     auto configured() const -> bool { return configured_; }
     auto revision() const -> Serial { return revision_; }
     auto close_requested() const -> bool { return close_requested_; }

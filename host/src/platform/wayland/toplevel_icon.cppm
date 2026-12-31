@@ -1,6 +1,7 @@
 module vui.host:platform.wayland.toplevel_icon;
 import :platform.linux.ffi;
 import :platform.linux.icon;
+import :platform.wayland.shm;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :window;
@@ -21,36 +22,13 @@ auto argb(licolor::Srgba8 pixel) -> rstd::uint32_t {
 }
 
 auto icon_buffer(ffi::wl_shm *shm, Index size, usize length, auto pixel) -> ffi::wl_buffer * {
-    constexpr auto max_i32 = rstd::i32::MAX.to_primitive();
-    const auto count = rstd::uint64_t(size) * size;
-    if (!count || count != length.to_primitive() || count > rstd::uint64_t(max_i32) / sizeof(rstd::uint32_t))
+    WaylandArgbBuffer buffer;
+    if (rstd::uint64_t(size) * size != length.to_primitive() || !buffer.create(shm, "vui-toplevel-icon", size, size))
         return nullptr;
-
-    const auto bytes = rstd::int32_t(count * sizeof(rstd::uint32_t));
-    auto fd = ffi::create_shared_memory("vui-toplevel-icon");
-    if (fd < 0)
-        return nullptr;
-    if (ffi::ftruncate(fd, bytes) != 0) {
-        ffi::close(fd);
-        return nullptr;
-    }
-    auto mapping = ffi::map_shared_write(fd, bytes);
-    if (ffi::map_failed(mapping)) {
-        ffi::close(fd);
-        return nullptr;
-    }
-    auto *destination = static_cast<rstd::uint32_t *>(mapping);
+    auto *destination = buffer.pixels();
     for (usize i {}; i < length; i += usize(1))
         *destination++ = pixel(i);
-    ffi::munmap(mapping, bytes);
-
-    auto *pool = ffi::wl_shm_pool_create(shm, fd, bytes);
-    ffi::close(fd);
-    if (!pool)
-        return nullptr;
-    auto *buffer = ffi::wl_shm_argb_buffer(pool, 0, rstd::int32_t(size), rstd::int32_t(size));
-    ffi::wl_shm_pool_destroy(pool);
-    return buffer;
+    return buffer.release_buffer();
 }
 } // namespace
 

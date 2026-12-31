@@ -304,6 +304,7 @@ using ::CloseHandle;
 using ::CreateThread;
 using ::WaitForSingleObject;
 using ::WaitForMultipleObjects;
+inline constexpr unsigned wait_capacity = MAXIMUM_WAIT_OBJECTS;
 using ::GetCurrentThreadId;
 using ::GetLastError;
 using ::GetModuleHandleW;

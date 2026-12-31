@@ -1,6 +1,7 @@
 module vui.host:platform.wayland.clipboard;
 import :platform.wayland.ffi;
 import :platform.linux.ffi;
+import :desktop;
 import vui.render;
 
 namespace vui::host::detail {
@@ -13,7 +14,7 @@ class WaylandClipboard {
     static constexpr Serial timeout_ns = 5'000'000'000;
     struct Offer {
         ffi::wl_data_offer *native {};
-        bool utf8 {}, upper {}, plain {}, utf8_string {}, text {}, latin {};
+        bool utf8 {}, upper {}, plain {}, utf8_string {}, text {}, latin {}, uri_list {}, copy {};
         Serial marker {};
         Option<ClipboardImageFormat> image;
     };
@@ -23,10 +24,16 @@ class WaylandClipboard {
         String marker, text;
         bool pending {}, latin {};
     };
+    struct Drop {
+        ffi::wl_data_offer *offer {};
+        Point position {};
+        bool finish {};
+    };
     struct ReadResult {
         TextInput text;
         Option<ClipboardError> error;
         ClipboardImage image;
+        Vec<String> uris;
     };
     struct ReadState {
         int cancel_fd;
@@ -37,6 +44,7 @@ class WaylandClipboard {
     struct Read {
         Serial id {};
         bool reported {}, complete {};
+        Drop drop;
         rstd::sync::Arc<ReadState> state;
         rstd::thread::JoinHandle<void> worker;
         Read(Serial value, rstd::sync::Arc<ReadState> shared, rstd::thread::JoinHandle<void> handle)
@@ -61,6 +69,17 @@ class WaylandClipboard {
     ffi::wl_data_offer *selection_ {};
     bool selection_left_ {};
     Vec<Offer> offers_;
+    bool drops_enabled_ {};
+    Vec<DesktopEvent> drops_;
+    ffi::wl_data_offer *drag_ {};
+    ffi::wl_surface *drag_surface_ {};
+    Point drag_position_ {};
+    rstd::uint32_t drag_serial_ {};
+    bool drag_accepted_ {};
+    using DropPosition = Option<Point> (*)(void *, ffi::wl_surface *, Point);
+    DropPosition drop_position_ {};
+    void update_drag(ffi::wl_fixed_t x, ffi::wl_fixed_t y);
+    void cancel_drops();
     Vec<Box<Read>> reads_;
     Vec<Box<Source>> sources_;
     Vec<Box<Send>> sends_;
@@ -96,8 +115,10 @@ class WaylandClipboard {
     void remove_source(ffi::wl_data_source *native, Option<ClipboardError> error = None());
     void remove_offer(ffi::wl_data_offer *native);
     void emit_result(Serial id, ReadResult result);
-    static auto read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image = {}) -> ReadResult;
-    auto start(int fd, Serial id, bool latin = false, Option<ClipboardImageFormat> image = {}) -> Result<empty, ClipboardError>;
+    static auto read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image, bool dropping) -> ReadResult;
+    auto receive(ffi::wl_data_offer *native, const char *mime, Serial id, bool latin,
+                 Option<ClipboardImageFormat> image, Drop drop) -> Result<empty, ClipboardError>;
+    auto start(int fd, Serial id, bool latin, Option<ClipboardImageFormat> image, Drop drop) -> Result<empty, ClipboardError>;
     static void cancel(Read &read, rstd::uint64_t value);
     void cancel_reads();
     static void write_pipe(int fd, int cancel, Vec<u8> bytes);
@@ -112,19 +133,18 @@ class WaylandClipboard {
     static void source_action(void *, ffi::wl_data_source *, rstd::uint32_t) {}
     static void mime(void *data, ffi::wl_data_offer *native, const char *type);
     static void source_actions(void *, ffi::wl_data_offer *, rstd::uint32_t) {}
-    static void action(void *, ffi::wl_data_offer *, rstd::uint32_t) {}
-    static void data_offer(void *data, ffi::wl_data_device *, ffi::wl_data_offer *native);
-    static void enter(void *data, ffi::wl_data_device *, rstd::uint32_t serial, ffi::wl_surface *, ffi::wl_fixed_t,
-                      ffi::wl_fixed_t, ffi::wl_data_offer *native) {
-        auto &self = *static_cast<WaylandClipboard *>(data);
-        if (native) {
-            ffi::offer_accept(native, serial, nullptr);
-            self.remove_offer(native);
-        }
+    static void action(void *data, ffi::wl_data_offer *native, rstd::uint32_t value) {
+        if (auto entry = static_cast<WaylandClipboard *>(data)->offer(native))
+            entry->copy = value == ffi::WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
     }
-    static void leave(void *, ffi::wl_data_device *) {}
-    static void motion(void *, ffi::wl_data_device *, rstd::uint32_t, ffi::wl_fixed_t, ffi::wl_fixed_t) {}
-    static void drop(void *, ffi::wl_data_device *) {}
+    static void data_offer(void *data, ffi::wl_data_device *, ffi::wl_data_offer *native);
+    static void enter(void *data, ffi::wl_data_device *, rstd::uint32_t serial, ffi::wl_surface *surface,
+                      ffi::wl_fixed_t x, ffi::wl_fixed_t y, ffi::wl_data_offer *native);
+    static void leave(void *data, ffi::wl_data_device *);
+    static void motion(void *data, ffi::wl_data_device *, rstd::uint32_t, ffi::wl_fixed_t x, ffi::wl_fixed_t y) {
+        static_cast<WaylandClipboard *>(data)->update_drag(x, y);
+    }
+    static void drop(void *data, ffi::wl_data_device *);
     static void selection(void *data, ffi::wl_data_device *, ffi::wl_data_offer *native);
     ffi::wl_data_offer_listener offer_listener_ { mime, source_actions, action };
     ffi::wl_data_device_listener device_listener_ { data_offer, enter, leave, motion, drop, selection };
@@ -133,7 +153,16 @@ class WaylandClipboard {
     void clear_device();
 
   public:
-    WaylandClipboard(void *sink, void (*emit)(void *, InputEvent)) : sink_(sink), emit_(emit) {}
+    WaylandClipboard(void *sink, void (*emit)(void *, InputEvent), DropPosition position = nullptr)
+        : drop_position_(position), sink_(sink), emit_(emit) {}
+    auto supports_file_drop() const -> bool { return manager_ && device_ && drop_position_ && waker_.is_some(); }
+    void set_file_drop(bool enabled);
+    auto has_file_drops() const -> bool { return !drops_.is_empty(); }
+    void take_file_drops(Vec<DesktopEvent> &out) {
+        for (auto &event : drops_)
+            out.push(rstd::move(event));
+        drops_.clear();
+    }
     WaylandClipboard(const WaylandClipboard &) = delete;
     auto operator=(const WaylandClipboard &) -> WaylandClipboard & = delete;
     ~WaylandClipboard() { close(); }

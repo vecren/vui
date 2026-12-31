@@ -47,12 +47,17 @@ struct BoundCallback {
     auto invoke(rstd::initializer_list<vecjs::Value> args) -> compose::ComposeResult<empty>;
     void report(compose::ComposeError error) const;
     auto render(compose::CompositionContext &scope, rstd::initializer_list<vecjs::Value> args) -> compose::Element;
+    auto event(compose::Action<bool()> action) -> vecjs::Root;
     template <class Policy, class T>
     auto argument(const T &value) -> vecjs::Root {
-        ref<str> path {};
-        if constexpr (requires { Policy::path(0); })
-            path = Policy::path(0);
-        return checked(vecjs::host::encode_native<T, Policy>(realm(), value, path));
+        if constexpr (rstd::mtp::same_as<T, compose::Action<bool()>>) {
+            return event(value);
+        } else {
+            ref<str> path {};
+            if constexpr (requires { Policy::path(0); })
+                path = Policy::path(0);
+            return checked(vecjs::host::encode_native<T, Policy>(realm(), value, path));
+        }
     }
 };
 }

@@ -85,6 +85,8 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             diagnostics = true;
         else if (argument == "--csd"_str)
             client_decoration = true;
+        else if (argument == "--portals"_str || argument == "--desktop"_str)
+            initial_page = Page::Portals;
         else if (argument == "--lists"_str)
             initial_page = Page::Lists;
         else if (argument == "--text"_str || argument == "--rich-text"_str)
@@ -97,7 +99,7 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
     if (argc < 2 || rstd::ffi::CStr::from_ptr(argv[1]).to_str().unwrap_or(""_str) != "--canvas"_str)
         return examples::frame_limit(argc, argv, limit);
     if (initial_page != Page::Controls) {
-        rstd::io::eprintln("choose one page with --canvas, --lists or --text");
+        rstd::io::eprintln("choose only one starting page");
         return false;
     }
     if (argc > 3 && rstd::ffi::CStr::from_ptr(argv[argc - 1]).to_str().unwrap_or(""_str) == "--clip-elision"_str) {
@@ -213,13 +215,13 @@ int main(int argc, char **argv) {
     const auto decoration = client_decoration ? host::WindowDecoration::Client : host::WindowDecoration::System;
     if (!app.open({.title = "vui gallery", .width = 800, .height = 600, .validation = canvas.is_none(),
                    .draw = {.timings = true, .clip_elision = clip_elision}, .decoration = decoration,
-                   .diagnostics = diagnostics}))
+                   .app_id = "org.vecren.gallery", .diagnostics = diagnostics}))
         return 1;
     auto &ui = app.session.document();
     if (host::install_system_text(ui).is_err()) return 1;
     state::Graph window_state;
     host::WindowCaption caption(app.native(), window_state, decoration);
-    Gallery gallery(app.session, canvas, initial_page);
+    Gallery gallery(app.session, app.native(), canvas, initial_page);
     Option<cx::Element> bar;
     if (client_decoration) bar = Some(caption_view(cx::borrow(caption)));
     if (gallery.mount(rstd::move(bar)).is_err()) return 1;
@@ -228,7 +230,8 @@ int main(int argc, char **argv) {
     gpu::TextCacheStats cache; gpu::ImageCacheStats images;
     CanvasProfile profile;
     Serial surface_generation{};
-    auto result = app.run(limit, [&](const SurfaceInfo &surface) {
+    auto result = app.run(limit, [&](const host::HostEvents &events) {
+        const auto &surface = events.surface;
         const auto size = surface.logical_size;
         const auto content = client_decoration ? caption.update(size, caption_height) : size;
         surface_generation = surface.generation;

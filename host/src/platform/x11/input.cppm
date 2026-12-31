@@ -68,6 +68,9 @@ class X11Input {
     auto has_implicit_pointer_capture() const -> bool {
         return enabled_ && !pointer_buttons_unknown_ && pointer_buttons_.len() == usize(1);
     }
+    auto captured_master() const -> int {
+        return has_implicit_pointer_capture() ? pointer_buttons_[usize(0)].master : 0;
+    }
     void close() {
         enabled_ = false;
         chrome_ = nullptr;

@@ -1,6 +1,7 @@
 module vui.host:platform.wayland.input;
 import :platform.input;
 import :platform.wayland.ffi;
+import :platform.wayland.popup;
 import :platform.linux.ffi;
 import :platform.xkb.ffi;
 import :platform.xkb;
@@ -38,6 +39,19 @@ class WaylandInput {
     KeyboardCompose compose_;
     ffi::wl_surface *surface_ {};
     ffi::wl_surface *pointer_surface_ {};
+    WaylandPopup *popup_ {};
+    bool popup_focus_ {};
+    ffi::wl_callback *focus_sync_ {};
+    static void focus_synced(void *data, ffi::wl_callback *, rstd::uint32_t);
+    ffi::wl_callback_listener focus_listener_ { focus_synced };
+    void finish_keyboard_leave();
+    Option<rstd::uint32_t> queued_grab_, delivered_grab_;
+    Option<rstd::int32_t> popup_touch_;
+    Point popup_contact_ {};
+    auto over_popup() const -> bool { return popup_ && pointer_surface_ == popup_->surface(); }
+    auto handles_axis() const -> bool { return pointer_focused_ || over_popup(); }
+    void cancel_pointer();
+    void popup_pointer(EventType type, Point position, PointerButton button = PointerButton::None);
     rstd::uint32_t seat_name_ {};
     bool failed_ {}, pointer_focused_ {}, keyboard_focused_ {};
     rstd::uint32_t pointer_buttons_ {};
@@ -115,6 +129,12 @@ class WaylandInput {
     WaylandClipboard clipboard_ {
         this, [](void *data, InputEvent event) {
             static_cast<WaylandInput *>(data)->emit(rstd::move(event));
+        },
+        [](void *data, ffi::wl_surface *surface, Point native) -> Option<Point> {
+            auto &self = *static_cast<WaylandInput *>(data);
+            if (!surface || surface != self.surface_ || (self.content_geometry_ && !self.content_geometry_->bounds.contains(native)))
+                return None();
+            return Some(self.content_position(native));
         }
     };
 
@@ -162,7 +182,7 @@ class WaylandInput {
     static void axis_source(void *data, ffi::wl_pointer *, rstd::uint32_t source) {
         auto &self = *static_cast<WaylandInput *>(data);
         self.update_content_geometry();
-        if (self.pointer_focused_)
+        if (self.handles_axis())
             self.axis_wheel_ =
                 source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL || source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL_TILT;
     }
@@ -265,9 +285,16 @@ class WaylandInput {
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto text_input_available() const -> bool { return text_.available(); }
     auto capture(bool enabled) const -> NativeCaptureResult;
-    auto has_input() const -> bool { return !input_.is_empty() || dropped_ != 0; }
+    auto has_input() const -> bool { return !input_.is_empty() || dropped_ != 0 || clipboard_.has_file_drops(); }
+    auto seat() const -> ffi::wl_seat * { return seat_; }
+    auto popup_grab() const -> Option<rstd::uint32_t> { return delivered_grab_; }
+    auto keyboard_focused() const -> bool { return keyboard_focused_; }
+    void set_popup(WaylandPopup *popup);
+    void check_popup_focus(ffi::wl_display *display);
     void set_input_tracing(bool enabled) { trace_input_ = enabled; }
     auto take_input() -> Vec<InputEvent> {
+        if (queued_grab_ || (!pointer_buttons_ && contacts_.is_empty()))
+            delivered_grab_ = queued_grab_.take();
         delivered_activations_ = rstd::exchange(queued_activations_, Vec<Activation> {});
         return input_.take();
     }

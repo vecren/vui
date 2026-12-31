@@ -28,24 +28,59 @@ class Win32Signal {
         return true;
     }
 
+    struct Source {
+        const Win32Signal &changed, &wake;
+        ffi::HANDLE thread;
+    };
+
+    template <class Park>
+    static auto wait_any(slice<Source> sources, ffi::DWORD timeout, Option<FrameWaker> interrupt, Park park) -> bool {
+        if (!interrupt && sources.len() <= usize(ffi::wait_capacity / 3)) {
+            ffi::HANDLE events[ffi::wait_capacity];
+            ffi::DWORD count {};
+            for (const auto &source : sources) {
+                events[count++] = source.changed.event;
+                events[count++] = source.wake.event;
+                events[count++] = source.thread;
+            }
+            return ffi::WaitForMultipleObjects(count, events, false, timeout) != ffi::WAIT_FAILED;
+        }
+
+        // Use the same one-shot interruption for IOCP and groups exceeding MAXIMUM_WAIT_OBJECTS.
+        ffi::HANDLE combined {};
+        if (!interrupt) {
+            combined = ffi::CreateEventW(nullptr, true, false, nullptr);
+            if (!combined)
+                return false;
+            interrupt = Some(FrameWaker::make([signal = rstd::sync::Arc<Win32Signal>::make(combined)] {
+                return signal->notify() ? FrameWakeResult::Queued : FrameWakeResult::Failed;
+            }));
+        }
+        bool pending {}, failed {};
+        for (const auto &source : sources) {
+            // Arm before checking to avoid losing a notification between the probe and the wait.
+            source.changed.arm(*interrupt);
+            source.wake.arm(*interrupt);
+            ffi::HANDLE events[] { source.changed.event, source.wake.event, source.thread };
+            auto result = ffi::WaitForMultipleObjects(3, events, false, 0);
+            pending |= result != ffi::WAIT_TIMEOUT;
+            failed |= result == ffi::WAIT_FAILED;
+        }
+        if (!pending)
+            failed = combined ? ffi::WaitForSingleObject(combined, timeout) == ffi::WAIT_FAILED : !park();
+        for (const auto &source : sources) {
+            source.changed.disarm();
+            source.wake.disarm();
+        }
+        return !failed;
+    }
+
     template <class Park>
     static auto wait(const Win32Signal &changed, const Win32Signal &wake, ffi::HANDLE thread, ffi::DWORD timeout,
                      const Option<FrameWaker> &interrupt, Park park) -> bool {
-        ffi::HANDLE events[] { changed.event, wake.event, thread };
-        if (interrupt) {
-            // Arm before checking the events so a notification cannot slip past the IOCP wait.
-            changed.arm(*interrupt);
-            wake.arm(*interrupt);
-        }
-        auto waited = ffi::WaitForMultipleObjects(3, events, false, interrupt ? 0 : timeout);
-        if (interrupt) {
-            const bool ready = waited != ffi::WAIT_TIMEOUT || park();
-            changed.disarm();
-            wake.disarm();
-            if (!ready || ffi::WaitForSingleObject(thread, 0) != ffi::WAIT_TIMEOUT)
-                return false;
-        }
-        return waited != ffi::WAIT_FAILED && waited != ffi::WAIT_OBJECT_0 + 2;
+        Source source[] { { changed, wake, thread } };
+        return wait_any(slice<Source>::from_array(source), timeout, interrupt ? Some(FrameWaker(*interrupt)) : None<FrameWaker>(), park) &&
+               ffi::WaitForSingleObject(thread, 0) == ffi::WAIT_TIMEOUT;
     }
 };
 } // namespace vui::host::detail

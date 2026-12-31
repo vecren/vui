@@ -78,7 +78,12 @@ inline constexpr auto event_flags = EFD_CLOEXEC | EFD_NONBLOCK;
 inline auto map_failed(void *p) { return p == MAP_FAILED; }
 inline auto error_number() { return errno; }
 inline auto make_pipe(int *fds) { return pipe2(fds, O_CLOEXEC); }
-inline auto create_shared_memory(const char *name) { return memfd_create(name, MFD_CLOEXEC); }
+inline auto create_shared_memory(const char *name, bool sealable = false) {
+    return memfd_create(name, MFD_CLOEXEC | (sealable ? MFD_ALLOW_SEALING : 0));
+}
+inline auto seal_memory(int fd) {
+    return fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) == 0;
+}
 inline auto map_shared_write(int fd, decltype(sizeof(0)) size) {
     return mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 }

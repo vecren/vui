@@ -66,7 +66,7 @@ static auto host_events(Window &window, Result<WindowEvents, gpu::Error> result)
             extent = window.pixel_extent();
         }
     }
-    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake, rstd::move(events.desktop) };
+    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake, rstd::move(events.desktop), events.application_wake };
 }
 
 auto WindowDriver::wait(Index milliseconds) -> HostEvents {
@@ -93,6 +93,27 @@ struct Application::Execution {
 
     Execution(UiSession &session, bool windowed, Option<FrameWaker> waker, gpu::DrawOptions draw, bool diagnostics)
         : frames(session, windowed, rstd::move(waker), draw, diagnostics), runner(session, frames, { diagnostics }) {}
+
+    auto callbacks(auto &hooks, WindowPhase *phase = nullptr) {
+        return callback_hooks(
+            [this, &hooks](const HostEvents &batch) {
+                frames.set_diagnostic_surface(batch.surface);
+                return hooks->before_advance(batch);
+            },
+            [&hooks](const AdvanceResult &result) {
+                return hooks->after_advance(result);
+            },
+            [&hooks](const FrameEvent &event) {
+                return hooks->on_frame_event(event);
+            },
+            [&hooks, phase] {
+                if (!hooks->on_close_requested())
+                    return false;
+                if (phase)
+                    *phase = WindowPhase::Closing;
+                return true;
+            });
+    }
 };
 
 Application::Application() = default;
@@ -101,6 +122,7 @@ Application::~Application() {
     if (execution_)
         (*execution_)->runner.end_observation(nullptr);
     (void)session_.close();
+    window_.close_desktop();
     if (execution_.is_some()) {
         (*execution_)->frames.close();
         (*execution_)->frames.join();
@@ -220,6 +242,7 @@ auto Application::start(const ApplicationOptions &opened, bool windowed) -> Resu
     execution_ = Some(Box<Execution>::make(session_, windowed, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
+    (void)runtime_.attach(window_);
     opened_ = true;
     return Ok(empty {});
 }
@@ -270,7 +293,7 @@ auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::
 }
 
 void Application::request_close() {
-    if (running_)
+    if (opened_)
         (*execution_)->runner.request_close();
     session_.document().bindings().wake();
 }
@@ -300,8 +323,7 @@ auto Application::snapshot() -> RenderSnapshot {
     return execution_.is_some() ? (*execution_)->frames.snapshot() : RenderSnapshot {};
 }
 
-auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake,
-                                 mut_ref<ErrorCallback> before_error_close) -> Result<RunStats, RunError> {
+auto Application::start() -> Result<empty, RunError> {
     if (!opened_ || running_ || finished_)
         return Err(RunError { RunStage::State });
     auto &execution = **execution_;
@@ -311,22 +333,27 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
         execution.runner.end_observation(&error);
         return Err(rstd::move(error));
     }
-    auto callbacks = callback_hooks(
-        [&](const HostEvents &events) {
-            execution.frames.set_diagnostic_surface(events.surface);
-            return hooks->before_advance(events);
-        },
-        [&hooks](const AdvanceResult &result) {
-            return hooks->after_advance(result);
-        },
-        [&hooks](const FrameEvent &event) {
-            return hooks->on_frame_event(event);
-        },
-        [&hooks] {
-            return hooks->on_close_requested();
-        });
-    WindowDriver driver { window_ };
     running_ = true;
+    return Ok(empty {});
+}
+void Application::finish() {
+    window_.close_desktop();
+    running_ = false;
+    (*execution_)->frames.join();
+    opened_ = false;
+    finished_ = true;
+}
+
+auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake,
+                                 mut_ref<ErrorCallback> before_error_close) -> Result<RunStats, RunError> {
+    if (grouped_)
+        return Err(RunError { RunStage::State });
+    auto started = start();
+    if (!started)
+        return Err(started.unwrap_err());
+    auto &execution = **execution_;
+    auto callbacks = execution.callbacks(hooks);
+    WindowDriver driver { window_ };
     auto result = execution.runner.run(
         driver,
         callbacks,
@@ -336,10 +363,149 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
         [&](const RunError &error) {
             (*before_error_close)(error);
         });
-    running_ = false;
-    execution.frames.join();
-    opened_ = false;
-    finished_ = true;
+    finish();
     return result;
+}
+
+struct WindowGroup::Entry {
+    WindowId id;
+    Box<dyn<RunHooks>> hooks;
+    Box<Application::WakeCallback> wake;
+    Application app;
+    WindowPhase phase { WindowPhase::Open };
+    Serial deadline_ns {};
+    Option<WindowResult> result;
+
+    Entry(WindowId id, Box<dyn<RunHooks>> hooks, Box<Application::WakeCallback> wake)
+        : id(id), hooks(rstd::move(hooks)), wake(rstd::move(wake)) {}
+};
+WindowGroup::WindowGroup() = default;
+WindowGroup::~WindowGroup() {
+    stopping_ = true;
+    auto entries = rstd::exchange(entries_, Vec<Box<Entry>> {});
+}
+
+auto WindowGroup::open_impl(ApplicationOptions options, Box<dyn<RunHooks>> hooks, Box<Application::WakeCallback> wake)
+    -> Result<WindowId, OpenError> {
+    if (stopping_ || !next_id_)
+        return Err(OpenError { OpenStage::State });
+    WindowId id { next_id_++ };
+    auto entry = Box<Entry>::make(id, rstd::move(hooks), rstd::move(wake));
+    entry->app.runtime_ = runtime_;
+    auto opened = entry->app.open(options);
+    if (!opened)
+        return Err(opened.unwrap_err());
+    entry->app.grouped_ = true;
+    entries_.push(rstd::move(entry));
+    return Ok(id);
+}
+auto WindowGroup::lookup(WindowId id) -> Entry * {
+    for (auto &entry : entries_)
+        if (entry->id == id && !entry->result)
+            return &*entry;
+    return nullptr;
+}
+auto WindowGroup::get(WindowId id) -> Application * {
+    auto entry = lookup(id);
+    return entry ? &entry->app : nullptr;
+}
+auto WindowGroup::phase(WindowId id) -> Option<WindowPhase> {
+    auto entry = lookup(id);
+    return entry ? Some(WindowPhase(entry->phase)) : None<WindowPhase>();
+}
+auto WindowGroup::request_close(WindowId id) -> bool {
+    auto entry = lookup(id);
+    if (!entry || entry->phase == WindowPhase::Closing)
+        return false;
+    entry->app.request_close();
+    return true;
+}
+void WindowGroup::request_close_all() {
+    for (auto &entry : entries_)
+        if (!entry->result && entry->phase != WindowPhase::Closing)
+            entry->app.request_close();
+}
+auto WindowGroup::run_impl(mut_ref<Closed> closed) -> Result<empty, RunError> {
+    if (driving_ || stopping_)
+        return Err(RunError { RunStage::State });
+    driving_ = true;
+    Vec<WindowWait> waits;
+    Option<RunError> failure;
+    while (!entries_.is_empty()) {
+        // Callbacks can append entries. They join the next turn, and removals wait until every pump returns.
+        const auto count = entries_.len();
+        waits.clear();
+        Index timeout = ~Index {};
+        for (usize i; i < count; ++i) {
+            auto &entry = *entries_[i];
+            auto &app = entry.app;
+            if (entry.phase == WindowPhase::Open) {
+                auto started = app.start();
+                if (!started) {
+                    entry.result = Some(WindowResult(Err(started.unwrap_err())));
+                    timeout = 0;
+                    continue;
+                }
+                entry.phase = WindowPhase::Running;
+            }
+            auto &execution = **app.execution_;
+            const auto timing = app.window_.timing();
+            const auto delay = execution.runner.next_wait(timing, true);
+            entry.deadline_ns = timing.now_ns + Serial(delay) * 1'000'000;
+            timeout = rstd::min(timeout, delay);
+            waits.push({ &app.window_, &app.session_ });
+        }
+        if (entries_.len() != count)
+            timeout = 0;
+        if (timeout && !waits.is_empty()) {
+            auto waited = Window::wait_any(waits.as_slice(), timeout);
+            if (!waited) {
+                failure = Some(RunError { RunStage::Host, {}, Some(waited.unwrap_err()) });
+                stopping_ = true;
+            }
+        }
+        for (usize i; i < count; ++i) {
+            auto &entry = *entries_[i];
+            if (entry.result)
+                continue;
+            auto &app = entry.app;
+            auto &execution = **app.execution_;
+            WindowDriver driver { app.window_ };
+            auto events = driver.wait_with_runtime(0, app.session_);
+            if (failure)
+                events.error = failure->gpu.clone();
+            auto clock = [&] {
+                return driver.timing();
+            };
+            auto hooks = execution.callbacks(entry.hooks, &entry.phase);
+            auto wake = [&](const HostEvents &batch) {
+                return (*entry.wake)(batch);
+            };
+            auto pumped = execution.runner.pump_turn(events, clock, hooks, wake, clock().now_ns >= entry.deadline_ns);
+            if (!pumped) {
+                auto error = pumped.unwrap_err();
+                execution.runner.abort(driver, error, detail::IgnoreRunError {});
+                entry.result = Some(WindowResult(Err(rstd::move(error))));
+            } else if (!*pumped) {
+                entry.result = Some(WindowResult(Ok(execution.runner.stats())));
+            }
+            if (entry.result)
+                app.finish();
+        }
+        for (usize i; i < entries_.len();) {
+            if (!entries_[i]->result) {
+                ++i;
+                continue;
+            }
+            WindowId id = entries_[i]->id;
+            auto result = entries_[i]->result.take().unwrap();
+            (void)entries_.remove(i);
+            (*closed)(id, result);
+        }
+    }
+    driving_ = false;
+    if (failure)
+        return Err(rstd::move(*failure));
+    return Ok(empty {});
 }
 } // namespace vui::host

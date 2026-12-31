@@ -11,6 +11,8 @@
     - [Static JSX hosts](guide/static-jsx.md)
     - [Layout inspection](guide/layout-inspection.md)
   - [Async work on the UI thread](guide/async.md)
+  - [Desktop services](guide/desktop.md)
+  - [Desktop windows](guide/windows.md)
   - [Debug a window](guide/debugging.md)
   - [Native components in TSX](guide/native-components.md)
   - [Inline components in rich text](guide/inline-content.md)

@@ -99,7 +99,10 @@ class Application {
         unsigned frames{};
         auto hooks = host::callback_hooks(
             [&](const host::HostEvents &events) -> Result<empty, UiError> {
-                before_update(events.surface);
+                if constexpr (requires { before_update(events.surface); })
+                    before_update(events.surface);
+                else
+                    before_update(events);
                 return Ok(empty{});
             },
             [&](const AdvanceResult &result) -> Result<empty, UiError> {

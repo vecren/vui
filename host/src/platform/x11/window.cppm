@@ -1,6 +1,8 @@
 module vui.host:platform.x11.window;
 import :platform.linux.ffi;
 import :platform.linux.chrome;
+import :platform.linux.menu;
+import :platform.x11.popup;
 import :platform.input;
 import :platform.x11.connection;
 import :platform.x11.input;
@@ -11,6 +13,7 @@ import :platform.x11.displays;
 import :platform.x11.ffi.xlib;
 import :platform.xkb;
 import :platform.x11.text;
+import :desktop;
 import :window;
 import :platform.window_owner;
 import vvk;
@@ -60,6 +63,10 @@ class X11Window {
     ffi::Window window_ {};
     // Set when the window is created inside a foreign window (XEmbed-style embedding).
     ffi::Window parent_ {};
+    Option<Box<X11Popup>> popup_;
+    auto popup_event(const ffi::XEvent &event) -> bool;
+    void destroy_popup();
+    auto paint_popup() -> bool;
     ffi::Atom protocols_ {}, delete_window_ {}, supported_atom_ {}, state_atom_ {}, fullscreen_atom_ {};
     ffi::Atom maximized_horizontal_atom_ {}, maximized_vertical_atom_ {}, move_resize_atom_ {};
     ffi::Atom icon_atom_ {};
@@ -104,6 +111,7 @@ class X11Window {
     void update_pointer_cursor();
     auto load_control_cursor(CursorShape shape) -> ffi::Cursor;
     auto send_move_resize(Point root, long direction) -> bool;
+    auto ungrab_pointer(int device) -> bool;
     auto begin_move_resize(Point root, long direction, int device) -> bool;
     auto caption_at(Point position) const -> bool;
     void cancel_caption();
@@ -171,6 +179,12 @@ class X11Window {
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto dispatch(bool bounded = false) -> Result<empty, X11WindowError>;
     auto synchronize() -> Result<empty, X11WindowError>;
+    auto show_native_menu(Serial request, Point position, const NativeMenu &menu) -> DesktopResult;
+    auto menu_request_pending(Serial request) const -> bool { return popup_ && (*popup_)->request == request; }
+    auto cancel_native_menu(Serial request) -> bool;
+    void take_menu_events(Vec<DesktopEvent> &out);
+    void prepare_wait_group(Vec<ffi::pollfd> &fds, Index &timeout);
+    auto take_close_request() -> bool { return rstd::exchange(close_requested_, false); }
     auto wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
     static auto surface_extension() -> const char *;
@@ -186,6 +200,13 @@ class X11Window {
         if (display())
             api().XFlush(display());
     }
+    auto set_file_drop(bool enabled) -> bool {
+        if (enabled && (!window_ || clipboard_owner_.fd() < 0 || clipboard_owner_.failed()))
+            return false;
+        clipboard_.set_file_drop(enabled);
+        return true;
+    }
+    void take_file_drops(Vec<DesktopEvent> &out) { clipboard_.take_file_drops(out); }
     auto request_clipboard(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError> {
         if (!input_.can_reserve(clipboard_.pending()))
             return Err(ClipboardError::Limit);
@@ -202,7 +223,7 @@ class X11Window {
     auto height() const -> rstd::uint32_t;
     auto minimum_size() const -> Size { return { Scalar(minimum_width_), Scalar(minimum_height_) }; }
     auto revision() const -> rstd::uint64_t { return revision_; }
-    auto has_input() const -> bool { return !input_.is_empty() || dropped_input_ != 0; }
+    auto has_input() const -> bool { return (popup_ && (*popup_)->menu.done()) || !input_.is_empty() || dropped_input_ != 0 || clipboard_.has_file_drops(); }
     void set_input_tracing(bool enabled) { trace_input_ = enabled; }
     auto take_input() -> Vec<InputEvent> { return input_.take(); }
     auto take_dropped_input() -> Serial { return rstd::exchange(dropped_input_, Serial {}); }

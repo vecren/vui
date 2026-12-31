@@ -4,6 +4,7 @@ module;
 module vui.host;
 import :platform.macos.window;
 import :desktop;
+import :desktop_runtime;
 using rstd::sync::atomic::Atomic;
 using rstd::sync::atomic::Ordering;
 
@@ -154,7 +155,13 @@ auto desktop_status(ffi::MacosStatus status) -> Result<empty, DesktopPortalError
         return Err(DesktopPortalError::Failed);
     }
 }
-auto chooser_result(ffi::MacosStatus status, const ffi::MacosBytes *uris, size_t count) -> FileChooserResult {
+auto menu_items(const NativeMenu &menu) -> Vec<ffi::MacosMenuItem> {
+    Vec<ffi::MacosMenuItem> items;
+    for (const auto &item : menu.items)
+        items.push(ffi::MacosMenuItem { item.id, bytes(item.label.as_str()), item.enabled, item.checked });
+    return items;
+}
+auto file_uris(ffi::MacosStatus status, const ffi::MacosBytes *uris, size_t count) -> FileChooserResult {
     auto checked = desktop_status(status);
     if (!checked)
         return Err(checked.unwrap_err());
@@ -219,7 +226,9 @@ struct MacosWindow::Impl {
             result.desktop_ready = !state->desktop.is_empty();
             if (consume) {
                 result.desktop = rstd::exchange(state->desktop, Vec<DesktopEvent> {});
+                ffi::macos_deliver_screenshots(native);
                 state->redraw = false;
+                state->close_requested = false;
                 state->dropped = 0;
             }
         }
@@ -234,8 +243,7 @@ struct MacosWindow::Impl {
             return Err(DesktopPortalError::Unavailable);
         auto state = cache.lock().unwrap();
         for (const auto &event : state->desktop)
-            if ((event.is_Files() && event.as_Files().request == request) ||
-                (event.is_Uri() && event.as_Uri().request == request))
+            if (event.request_id() == request)
                 return Err(DesktopPortalError::Busy);
         return Ok(empty {});
     }
@@ -269,10 +277,77 @@ struct MacosWindow::Impl {
     }
     static void files(void *context, uint64_t request, ffi::MacosStatus status, const ffi::MacosBytes *uris,
                       size_t count) {
-        static_cast<Impl *>(context)->enqueue(DesktopEvent::Files(request, chooser_result(status, uris, count)));
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Files(request, file_uris(status, uris, count)));
     }
     static void opened(void *context, uint64_t request, ffi::MacosStatus status) {
         static_cast<Impl *>(context)->enqueue(DesktopEvent::Uri(request, desktop_status(status)));
+    }
+    static auto drop(void *context, double x, double y, const ffi::MacosBytes *uris, size_t count) -> bool {
+        size_t total {};
+        for (size_t i {}; i < count; ++i) {
+            if (uris[i].size > 1024 * 1024 - total)
+                return false;
+            total += uris[i].size;
+        }
+        auto result = file_uris(ffi::MacosStatus::Success, uris, count);
+        if (!result)
+            return false;
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::FileDrop(Point { Scalar(x), Scalar(y) }, rstd::move(*result)));
+        return true;
+    }
+    static void tray(void *context, uint64_t action) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::TrayAction(action));
+    }
+    static void menu(void *context, uint64_t request, uint64_t action) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::MenuAction(request, action));
+    }
+    static void shortcut(void *context, uint64_t id) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Shortcut(id));
+    }
+    static void desktop(void *context, uint64_t request, const ffi::MacosDesktopUpdate &value) {
+        auto emit = [&](DesktopUpdate update) {
+            static_cast<Impl *>(context)->enqueue(DesktopEvent::Update(request, rstd::move(update)));
+        };
+        auto text = [](ffi::MacosBytes input) {
+            auto data = slice<u8>::from_raw_parts(reinterpret_cast<const rstd::byte *>(input.data ? input.data : ""),
+                                                  usize(input.size));
+            return String::make(rstd::str_::from_utf8(data).unwrap());
+        };
+        switch (value.kind) {
+        case ffi::MacosUpdate::Account:
+            emit(DesktopUpdate::Account(text(value.value), text(value.name), String::make()));
+            break;
+        case ffi::MacosUpdate::Screenshot:
+            emit(DesktopUpdate::Screenshot(text(value.value)));
+            break;
+        case ffi::MacosUpdate::Inhibited:
+            emit(DesktopUpdate::Inhibited());
+            break;
+        case ffi::MacosUpdate::LocationStarted:
+            emit(DesktopUpdate::LocationStarted());
+            break;
+        case ffi::MacosUpdate::Location: {
+            const auto &location = value.location;
+            LocationFix fix { location.latitude, location.longitude };
+            fix.accuracy = Some(double(location.accuracy));
+            if (location.has_altitude)
+                fix.altitude = Some(double(location.altitude));
+            if (location.speed >= 0)
+                fix.speed = Some(double(location.speed));
+            if (location.heading >= 0)
+                fix.heading = Some(double(location.heading));
+            if (location.timestamp_us)
+                fix.timestamp_us = Some(Serial(location.timestamp_us));
+            emit(DesktopUpdate::Location(rstd::move(fix)));
+            break;
+        }
+        case ffi::MacosUpdate::Finished:
+            emit(DesktopUpdate::Finished(desktop_status(value.status)));
+            break;
+        }
+    }
+    static void notification(void *context, uint64_t id, ffi::MacosStatus status) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Service(DesktopService::Notification, id, desktop_status(status)));
     }
     void emit(InputEvent event, double timestamp = -1) {
         auto state = cache.lock().unwrap();
@@ -458,7 +533,13 @@ auto MacosWindow::open(const char *title, Index width, Index height, WindowDecor
         },
         Impl::appearance,
         Impl::files,
-        Impl::opened
+        Impl::opened,
+        Impl::drop,
+        Impl::tray,
+        Impl::menu,
+        Impl::shortcut,
+        Impl::desktop,
+        Impl::notification
     };
     impl_.get()->native = ffi::macos_open(title, width, height, native_decoration, impl_.get(), callbacks);
     if (!impl_->native) {
@@ -482,7 +563,9 @@ auto MacosWindow::alive() const -> bool {
     auto state = impl_->cache.lock().unwrap();
     return state->ready;
 }
-auto MacosWindow::pump(Index milliseconds, int runtime_fd) -> bool { return ffi::macos_pump(impl_->native, milliseconds, runtime_fd); }
+auto MacosWindow::pump(Index milliseconds, slice<int> runtime_fds) -> bool {
+    return ffi::macos_pump(milliseconds, runtime_fds.as_raw_ptr(), runtime_fds.len().to_primitive());
+}
 auto MacosWindow::synchronize() -> bool { return ffi::macos_synchronize(impl_->native); }
 auto MacosWindow::snapshot() -> MacosSnapshot { return impl_.get()->snapshot(true); }
 auto MacosWindow::view() const -> MacosSnapshot { return impl_.get()->snapshot(false); }
@@ -645,6 +728,141 @@ auto MacosWindow::open_path(Serial request, DesktopPathAction action, ref<rstd::
                 : action == DesktopPathAction::Reveal ? ffi::MacosOpen::Reveal
                                                       : ffi::MacosOpen::File;
     return desktop_status(ffi::macos_open_item(impl_->native, request, kind, bytes(path.as_os_str().as_encoded_bytes())));
+}
+auto MacosWindow::set_file_drop(bool enabled) -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    ffi::macos_set_file_drop(impl_->native, enabled);
+    return Ok(empty {});
+}
+auto MacosWindow::set_system_tray(const TrayOptions &options) -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    if (auto valid = validate_tray(options); !valid)
+        return valid;
+    auto items = menu_items(options.menu);
+    return desktop_status(ffi::macos_set_tray(impl_->native, bytes(options.title.as_str()), bytes(options.icon_name.as_str()), { items.as_slice().as_raw_ptr(), items.len().to_primitive() }));
+}
+auto MacosWindow::remove_system_tray() -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    ffi::macos_remove_tray(impl_->native);
+    return Ok(empty {});
+}
+auto MacosWindow::show_native_menu(Serial request, Point position, const NativeMenu &menu) -> Result<empty, DesktopPortalError> {
+    if (auto valid = impl_->can_request(request); !valid)
+        return valid;
+    if (auto valid = validate_menu(request, position, menu); !valid)
+        return valid;
+    auto items = menu_items(menu);
+    return desktop_status(ffi::macos_show_menu(impl_->native, request, position.x, position.y, { items.as_slice().as_raw_ptr(), items.len().to_primitive() }));
+}
+auto MacosWindow::register_global_shortcut(Serial id, const GlobalShortcut &shortcut) -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    if (auto valid = validate_shortcut(id, shortcut); !valid)
+        return valid;
+    const auto &mods = shortcut.modifiers;
+    for (unsigned code {}; code < 128; ++code)
+        if (key(code) == shortcut.key)
+            return desktop_status(ffi::macos_register_shortcut(impl_->native, id, code, mods.shift, mods.control, mods.alt, mods.meta));
+    return Err(DesktopPortalError::Unsupported);
+}
+auto MacosWindow::unregister_global_shortcut(Serial id) -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    if (!id)
+        return Err(DesktopPortalError::InvalidArgument);
+    return desktop_status(ffi::macos_unregister_shortcut(impl_->native, id));
+}
+auto DesktopShell::notify(Serial id, const DesktopNotification &notification) -> DesktopResult {
+    if (auto valid = validate_notification(id, notification); !valid)
+        return valid;
+    for (const auto &event : notices)
+        if (event.is_Service() && event.as_Service().service == DesktopService::Notification && event.as_Service().id == id)
+            return Err(DesktopError::Busy);
+    auto completed = [](void *context, uint64_t id, ffi::MacosStatus status) {
+        auto &shell = *static_cast<DesktopShell *>(context);
+        shell.notices.push(DesktopEvent::Service(DesktopService::Notification, id, desktop_status(status)));
+        if (auto window = shell.target())
+            if (auto wake = window->event_waker())
+                (void)wake->request();
+    };
+    return desktop_status(notifications.send(this, completed, id, bytes(notification.title.as_str()), bytes(notification.body.as_str())));
+}
+auto DesktopShell::withdraw(Serial id) -> DesktopResult {
+    if (!id)
+        return Err(DesktopError::InvalidArgument);
+    return desktop_status(notifications.remove(id));
+}
+auto MacosWindow::show_notification(Serial id, const DesktopNotification &notification) -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    if (auto valid = validate_notification(id, notification); !valid)
+        return valid;
+    {
+        auto state = impl_->cache.lock().unwrap();
+        for (const auto &event : state->desktop)
+            if (event.is_Service() && event.as_Service().service == DesktopService::Notification && event.as_Service().id == id)
+                return Err(DesktopPortalError::Busy);
+    }
+    return desktop_status(ffi::macos_notify(impl_->native, id, bytes(notification.title.as_str()), bytes(notification.body.as_str())));
+}
+auto MacosWindow::desktop_capabilities() const -> DesktopCapabilities {
+    if (!on_main_thread() || !impl_->is_active())
+        return {};
+    auto native = ffi::macos_capabilities();
+    return { .notification_removal = native.notifications,
+             .screenshot = native.screenshot,
+             .print_pdf = native.print_pdf,
+             .print_pdf_file = native.print_pdf,
+             .account = true,
+             .camera = native.camera,
+             .microphone = native.microphone,
+             .location = native.location,
+             .inhibit_flags = DesktopInhibit::Suspend | DesktopInhibit::Idle,
+             .async_notification = true,
+             .notifications = native.notifications };
+}
+auto MacosWindow::submit_desktop(Serial request, const DesktopAction &action) -> DesktopResult {
+    if (auto ready = impl_->can_request(request); !ready)
+        return ready;
+    auto *window = impl_->native;
+    if (action.is_Account())
+        return desktop_status(ffi::macos_account(window, request));
+    if (action.is_Inhibit()) {
+        const auto &data = action.as_Inhibit();
+        return desktop_status(ffi::macos_inhibit(window, request, data.flags & DesktopInhibit::Suspend, data.flags & DesktopInhibit::Idle, bytes(data.reason.as_str())));
+    }
+    if (action.is_Screenshot())
+        return desktop_status(ffi::macos_screenshot(window, request));
+    if (action.is_Print()) {
+        const auto &data = action.as_Print();
+        return desktop_status(ffi::macos_print(window, request, bytes(data.title.as_str()), bytes(data.pdf.as_slice())));
+    }
+    if (action.is_PrintFile()) {
+        const auto &data = action.as_PrintFile();
+        auto file = open_pdf_file(data.path.as_path());
+        if (!file)
+            return Err(file.unwrap_err());
+        return desktop_status(ffi::macos_print(window, request, bytes(data.title.as_str()), {}, file->as_raw_fd()));
+    }
+    if (action.is_Device()) {
+        const auto device = action.as_Device().device;
+        return desktop_status(ffi::macos_device(window, request, device == DesktopDevice::Camera));
+    }
+    if (action.is_Location()) {
+        const auto &options = action.as_Location().options;
+        return desktop_status(ffi::macos_location(window, request, options.accuracy, options.distance, options.seconds));
+    }
+    return Err(DesktopPortalError::Unsupported);
+}
+auto MacosWindow::remove_notification(Serial id) -> DesktopResult {
+    if (!id)
+        return Err(DesktopPortalError::InvalidArgument);
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    return desktop_status(ffi::macos_remove_notification(impl_->native, id));
 }
 auto MacosWindow::cancel_desktop_request(Serial request) -> bool {
     return request && on_main_thread() && impl_->is_active() && ffi::macos_cancel_request(impl_->native, request);

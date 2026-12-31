@@ -1,19 +1,34 @@
 #include "native.hpp"
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CoreLocation/CoreLocation.h>
+#import <PDFKit/PDFKit.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <Carbon/Carbon.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <UserNotifications/UserNotifications.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <math.h>
 #include <new>
 #include <pthread.h>
 
+asm(".linker_option \"-framework\", \"AVFoundation\"");
+asm(".linker_option \"-framework\", \"CoreLocation\"");
+asm(".linker_option \"-framework\", \"PDFKit\"");
+asm(".linker_option \"-framework\", \"ScreenCaptureKit\"");
 asm(".linker_option \"-framework\", \"AppKit\"");
+asm(".linker_option \"-framework\", \"Carbon\"");
+asm(".linker_option \"-framework\", \"UserNotifications\"");
 asm(".linker_option \"-framework\", \"UniformTypeIdentifiers\"");
 asm(".linker_option \"-framework\", \"QuartzCore\"");
 asm(".linker_option \"-framework\", \"CoreGraphics\"");
 
-@interface VuiMacosView : NSView <NSTextInputClient> {
+@interface VuiMacosView : NSView <NSTextInputClient, NSDraggingDestination> {
   @public
     ffi::MacosWindow *data_;
     NSTrackingArea *tracking_;
@@ -33,13 +48,61 @@ asm(".linker_option \"-framework\", \"CoreGraphics\"");
 - (void)displayChanged:(NSNotification *)notification;
 - (void)appearanceChanged:(NSNotification *)notification;
 - (void)fileFilterChanged:(NSPopUpButton *)sender;
+- (void)trayClicked:(NSStatusBarButton *)sender;
+- (void)menuClicked:(NSMenuItem *)sender;
 @end
 
-@interface VuiMacosApplicationDelegate : NSObject <NSApplicationDelegate>
+@interface VuiDesktopRequest : NSObject <CLLocationManagerDelegate> {
+  @public
+    VuiMacosDelegate *owner_;
+    uint64_t id_;
+    id activity_;
+    CLLocationManager *location_;
+    unsigned seconds_;
+    NSTimeInterval last_;
+    BOOL started_, printing_;
+    NSWindow *sheet_;
+}
+@property(atomic) BOOL stopped;
+- (ffi::MacosWindow *)current;
+- (void)stop;
+- (void)finish:(ffi::MacosStatus)status;
+@end
+
+@interface VuiMacosApplicationDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
+@end
+
+@interface VuiNotificationTarget : NSObject {
+  @public
+    void *context_;
+    void (*callback_)(void *, uint64_t, ffi::MacosStatus);
+    NSMutableSet<NSNumber *> *pending_;
+    NSString *prefix_;
+}
+- (NSString *)identifier:(uint64_t)value;
+@end
+
+@implementation VuiNotificationTarget
+- (instancetype)init {
+    if ((self = [super init])) {
+        pending_ = [[NSMutableSet alloc] init];
+        prefix_ = [[NSUUID UUID].UUIDString retain];
+    }
+    return self;
+}
+- (void)dealloc {
+    [pending_ release];
+    [prefix_ release];
+    [super dealloc];
+}
+- (NSString *)identifier:(uint64_t)value {
+    return [prefix_ stringByAppendingFormat:@".%llu", value];
+}
 @end
 
 namespace ffi {
 namespace {
+void remove_shortcuts(MacosWindow *window);
 auto native_string(MacosBytes text) -> NSString * {
     if ((!text.data && text.size) || text.size > UINT32_MAX)
         return nil;
@@ -110,6 +173,12 @@ struct MacosWindow {
     NSString *surrounding {};
     NSMutableDictionary<NSNumber *, NSObject *> *requests {};
     NSSavePanel *chooser {};
+    NSStatusItem *tray {};
+    NSMenu *tray_menu {}, *context_menu {};
+    uint64_t menu_action {};
+    bool file_drop {};
+    MacosNotifications notifications;
+    NSMutableArray<NSURL *> *screenshots {};
     bool watching_appearance {};
     MacosTextState text_state;
     MacosGeometry dimensions;
@@ -151,6 +220,15 @@ struct MacosWindow {
         return requests && requests.count < 32 && !requests[@(request)];
     }
     void stop_desktop() {
+        macos_set_file_drop(this, false);
+        macos_remove_tray(this);
+        remove_shortcuts(this);
+        [context_menu cancelTracking];
+        context_menu = nil;
+        for (NSURL *url in screenshots)
+            [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+        macos_deliver_screenshots(this);
+        notifications.close();
         if (watching_appearance) {
             watching_appearance = false;
             [[NSNotificationCenter defaultCenter] removeObserver:delegate
@@ -160,8 +238,12 @@ struct MacosWindow {
         }
         NSSavePanel *panel = [[chooser retain] autorelease];
         chooser = nil;
-        [requests release];
+        auto *pending = requests;
         requests = nil;
+        for (NSObject *token in pending.allValues)
+            if ([token isKindOfClass:[VuiDesktopRequest class]])
+                [(VuiDesktopRequest *)token stop];
+        [pending release];
         [panel cancel:nil];
     }
     void appearance_changed() {
@@ -425,6 +507,13 @@ void dispatch_event(NSEvent *event) {
     }
     [NSApp sendEvent:event];
 }
+API_AVAILABLE(macos(10.14))
+auto notification_center() -> UNUserNotificationCenter * {
+    NSBundle *bundle = [NSBundle mainBundle];
+    if (!bundle.bundleIdentifier.length || ![bundle.bundleURL.pathExtension isEqualToString:@"app"])
+        return nil;
+    return [UNUserNotificationCenter currentNotificationCenter];
+}
 auto application() -> bool {
     if (![NSThread isMainThread])
         return false;
@@ -437,10 +526,16 @@ auto application() -> bool {
         NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
         NSMenuItem *app = [[[NSMenuItem alloc] initWithTitle:@"" action:nullptr keyEquivalent:@""] autorelease];
         NSMenu *actions = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+        [actions addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
         [actions addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
         [app setSubmenu:actions];
         [menu addItem:app];
         [NSApp setMainMenu:menu];
+        if (@available(macOS 10.14, *)) {
+            UNUserNotificationCenter *center = notification_center();
+            if (!center.delegate)
+                center.delegate = delegate;
+        }
         [NSApp finishLaunching];
     }
     return true;
@@ -618,14 +713,28 @@ class RuntimeWatch {
     }
 };
 }
-auto macos_pump(MacosWindow *window, uint32_t milliseconds, int runtime_fd) -> bool {
-    if (!macos_on_main_thread() || !window)
+auto macos_pump(uint32_t milliseconds, const int *runtime_fds, size_t count) -> bool {
+    if (!macos_on_main_thread() || !NSApp)
         return false;
     macos_drain_retired();
     @autoreleasepool {
-        RuntimeWatch watch;
-        if (milliseconds && runtime_fd >= 0 && !watch.arm(runtime_fd))
-            return false;
+        RuntimeWatch first;
+        struct AdditionalWatches {
+            RuntimeWatch *items {};
+            ~AdditionalWatches() { delete[] items; }
+        } extra;
+        if (milliseconds && count) {
+            if (!first.arm(runtime_fds[0]))
+                return false;
+            if (count > 1) {
+                extra.items = new (std::nothrow_t {}) RuntimeWatch[count - 1];
+                if (!extra.items)
+                    return false;
+                for (size_t i = 1; i < count; ++i)
+                    if (!extra.items[i - 1].arm(runtime_fds[i]))
+                        return false;
+            }
+        }
         NSDate *until =
             milliseconds ? [NSDate dateWithTimeIntervalSinceNow:double(milliseconds) / 1000] : [NSDate distantPast];
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -648,7 +757,7 @@ auto macos_pump(MacosWindow *window, uint32_t milliseconds, int runtime_fd) -> b
     }
 }
 auto macos_synchronize(MacosWindow *window) -> bool {
-    if (!macos_pump(window, 0))
+    if (!window || !macos_pump(0))
         return false;
     @autoreleasepool {
         window->geometry();
@@ -870,6 +979,19 @@ auto configure_filters(NSSavePanel *panel, VuiMacosDelegate *delegate, const Mac
     }
     return MacosStatus::Success;
 }
+template <typename Emit>
+auto emit_urls(NSArray<NSURL *> *urls, Emit emit) -> bool {
+    if (!urls.count)
+        return false;
+    auto *values = new (std::nothrow_t {}) MacosBytes[urls.count];
+    if (!values)
+        return false;
+    for (NSUInteger i {}; i < urls.count; ++i)
+        values[i] = bytes([urls[i].absoluteString dataUsingEncoding:NSUTF8StringEncoding]);
+    bool accepted = emit(values, urls.count);
+    delete[] values;
+    return accepted;
+}
 void finish_files(MacosWindow *window, uint64_t request, NSSavePanel *panel, NSModalResponse response) {
     if (!window || !window->is_active() || window->requests[@(request)] != panel)
         return;
@@ -884,21 +1006,17 @@ void finish_files(MacosWindow *window, uint64_t request, NSSavePanel *panel, NSM
     NSArray<NSURL *> *urls = [panel isKindOfClass:[NSOpenPanel class]] ? ((NSOpenPanel *)panel).URLs
                              : panel.URL                               ? @[ panel.URL ]
                                                                        : @[];
-    auto *values = new (std::nothrow_t {}) MacosBytes[urls.count];
-    if (!values) {
+    if (!emit_urls(urls, [&](const MacosBytes *values, size_t count) {
+            emit(window->context, request, MacosStatus::Success, values, count);
+            return true;
+        }))
         emit(window->context, request, MacosStatus::Failed, nullptr, 0);
-        return;
-    }
-    for (NSUInteger i {}; i < urls.count; ++i)
-        values[i] = bytes([urls[i].absoluteString dataUsingEncoding:NSUTF8StringEncoding]);
-    emit(window->context, request, MacosStatus::Success, values, urls.count);
-    delete[] values;
 }
 } // namespace
 
 auto macos_choose_files(MacosWindow *window, uint64_t request, const MacosChooser &options) -> MacosStatus {
     @autoreleasepool {
-        if (window->chooser || window->window.attachedSheet || !window->can_request(request))
+        if (window->chooser || window->context_menu || window->window.attachedSheet || !window->can_request(request))
             return MacosStatus::Busy;
         NSSavePanel *panel = nil;
         if (options.save) {
@@ -1015,12 +1133,304 @@ auto macos_open_item(MacosWindow *window, uint64_t request, MacosOpen action, Ma
         return MacosStatus::Success;
     }
 }
+void macos_set_file_drop(MacosWindow *window, bool enabled) {
+    @autoreleasepool {
+        if (window->file_drop == enabled)
+            return;
+        window->file_drop = enabled;
+        if (enabled)
+            [window->view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+        else
+            [window->view unregisterDraggedTypes];
+    }
+}
+namespace {
+auto make_menu(VuiMacosDelegate *target, MacosMenu options) -> NSMenu * {
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    menu.autoenablesItems = NO;
+    for (size_t i {}; i < options.count; ++i) {
+        const auto &item = options.items[i];
+        if (!item.action) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSString *label = native_string(item.label);
+        if (!label.length)
+            return nil;
+        NSMenuItem *entry = [menu addItemWithTitle:label action:@selector(menuClicked:) keyEquivalent:@""];
+        entry.target = target;
+        entry.representedObject = @(item.action);
+        entry.enabled = item.enabled;
+        entry.state = item.checked ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return menu;
+}
+} // namespace
+auto macos_set_tray(MacosWindow *window, MacosBytes title, MacosBytes icon, MacosMenu options) -> MacosStatus {
+    @autoreleasepool {
+        NSString *label = native_string(title);
+        NSMenu *menu = make_menu(window->delegate, options);
+        if (!label.length || !menu)
+            return MacosStatus::InvalidArgument;
+        if (!window->tray)
+            window->tray = [[[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength] retain];
+        NSStatusBarButton *button = window->tray.button;
+        if (!button) {
+            macos_remove_tray(window);
+            return MacosStatus::Failed;
+        }
+        NSImage *image = nil;
+        NSString *name = native_string(icon);
+        if (name.length) {
+            image = [[[NSImage imageNamed:name] copy] autorelease];
+            if (image)
+                image.size = NSMakeSize(18, 18);
+            if (@available(macOS 11.0, *)) {
+                if (!image)
+                    image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:label];
+            }
+        }
+        button.image = image;
+        button.imagePosition = image ? NSImageOnly : NSNoImage;
+        button.title = image ? @"" : label;
+        button.toolTip = label;
+        button.target = window->delegate;
+        button.action = @selector(trayClicked:);
+        [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+        [window->tray_menu cancelTracking];
+        [window->tray_menu release];
+        window->tray_menu = [menu retain];
+        return MacosStatus::Success;
+    }
+}
+void macos_remove_tray(MacosWindow *window) {
+    @autoreleasepool {
+        if (!window->tray)
+            return;
+        window->tray.button.target = nil;
+        window->tray.button.action = nullptr;
+        [window->tray_menu cancelTracking];
+        [window->tray_menu release];
+        window->tray_menu = nil;
+        [[NSStatusBar systemStatusBar] removeStatusItem:window->tray];
+        [window->tray release];
+        window->tray = nil;
+    }
+}
+auto macos_show_menu(MacosWindow *window, uint64_t request, double x, double y, MacosMenu options) -> MacosStatus {
+    @autoreleasepool {
+        if (window->context_menu || window->chooser || window->window.attachedSheet || !window->can_request(request))
+            return MacosStatus::Busy;
+        VuiMacosDelegate *delegate = window->delegate;
+        NSMenu *menu = make_menu(delegate, options);
+        if (!menu)
+            return MacosStatus::InvalidArgument;
+        window->requests[@(request)] = menu;
+        window->context_menu = menu;
+        window->menu_action = 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          auto *owner = delegate->data_;
+          if (!owner || !owner->is_active() || owner->context_menu != menu)
+              return;
+          [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:owner->view];
+          owner = delegate->data_;
+          if (!owner || !owner->is_active() || owner->context_menu != menu)
+              return;
+          owner->context_menu = nil;
+          [owner->requests removeObjectForKey:@(request)];
+          owner->callbacks.menu(owner->context, request, owner->menu_action);
+        });
+        return MacosStatus::Success;
+    }
+}
+namespace {
+// Carbon targets the application. Native tokens must not alias window-local IDs or queued, retired keys.
+struct HotKey {
+    MacosWindow *owner;
+    uint64_t shortcut;
+    UInt32 token;
+    EventHotKeyRef key {};
+    HotKey *next {};
+};
+HotKey *hotkeys {};
+EventHandlerRef hotkey_handler {};
+UInt32 next_token { 1 };
+constexpr OSType hotkey_signature = 0x56756948; // VuiH
+auto hotkey_pressed(EventHandlerCallRef, EventRef event, void *) -> OSStatus {
+    EventHotKeyID id {};
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr, sizeof(id), nullptr, &id) != noErr ||
+        id.signature != hotkey_signature)
+        return eventNotHandledErr;
+    for (auto *entry = hotkeys; entry; entry = entry->next) {
+        if (id.id != entry->token)
+            continue;
+        auto *window = entry->owner;
+        if (window->is_active())
+            window->callbacks.shortcut(window->context, entry->shortcut);
+        return noErr;
+    }
+    return eventNotHandledErr;
+}
+void release_handler_if_idle() {
+    if (!hotkeys && hotkey_handler && RemoveEventHandler(hotkey_handler) == noErr)
+        hotkey_handler = nullptr;
+}
+auto remove_hotkeys(MacosWindow *window, uint64_t shortcut) -> MacosStatus {
+    bool removed {};
+    auto **link = &hotkeys;
+    while (*link) {
+        auto *entry = *link;
+        if (entry->owner != window || (shortcut && entry->shortcut != shortcut)) {
+            link = &entry->next;
+            continue;
+        }
+        if (UnregisterEventHotKey(entry->key) != noErr && shortcut)
+            return MacosStatus::Failed;
+        *link = entry->next;
+        delete entry;
+        removed = true;
+    }
+    release_handler_if_idle();
+    return removed ? MacosStatus::Success : MacosStatus::InvalidArgument;
+}
+void remove_shortcuts(MacosWindow *window) {
+    remove_hotkeys(window, 0);
+}
+} // namespace
+auto macos_register_shortcut(MacosWindow *window, uint64_t shortcut, unsigned keycode, bool shift, bool control, bool alt, bool meta) -> MacosStatus {
+    for (auto *entry = hotkeys; entry; entry = entry->next)
+        if (entry->owner == window && entry->shortcut == shortcut)
+            return MacosStatus::Busy;
+    if (!next_token)
+        return MacosStatus::Failed;
+    auto *entry = new (std::nothrow_t {}) HotKey { window, shortcut, next_token++ };
+    if (!entry)
+        return MacosStatus::Failed;
+    EventTypeSpec type { kEventClassKeyboard, kEventHotKeyPressed };
+    auto target = GetApplicationEventTarget();
+    if (!hotkey_handler && InstallEventHandler(target, hotkey_pressed, 1, &type, nullptr, &hotkey_handler) != noErr) {
+        delete entry;
+        return MacosStatus::Failed;
+    }
+    UInt32 flags = (shift ? shiftKey : 0) | (control ? controlKey : 0) | (alt ? optionKey : 0) | (meta ? cmdKey : 0);
+    EventHotKeyID id { hotkey_signature, entry->token };
+    auto status = RegisterEventHotKey(keycode, flags, id, target, 0, &entry->key);
+    if (status != noErr) {
+        delete entry;
+        release_handler_if_idle();
+        return status == eventHotKeyExistsErr ? MacosStatus::Busy : MacosStatus::Failed;
+    }
+    entry->next = hotkeys;
+    hotkeys = entry;
+    return MacosStatus::Success;
+}
+auto macos_unregister_shortcut(MacosWindow *window, uint64_t shortcut) -> MacosStatus {
+    return remove_hotkeys(window, shortcut);
+}
+namespace {
+void finish_notification(VuiNotificationTarget *target, uint64_t request, MacosStatus status) {
+    if (!target->callback_ || ![target->pending_ containsObject:@(request)])
+        return;
+    [target->pending_ removeObject:@(request)];
+    target->callback_(target->context_, request, status);
+}
+} // namespace
+void MacosNotifications::close() {
+    auto *target = static_cast<VuiNotificationTarget *>(state);
+    if (target) {
+        target->callback_ = nullptr;
+        target->context_ = nullptr;
+        [target release];
+        state = nullptr;
+    }
+}
+auto macos_notify(MacosWindow *window, uint64_t request, MacosBytes title, MacosBytes body) -> MacosStatus {
+    return window->notifications.send(window->context, window->callbacks.notification, request, title, body);
+}
+auto MacosNotifications::send(void *context, void (*callback)(void *, uint64_t, MacosStatus), uint64_t request,
+                              MacosBytes title, MacosBytes body) -> MacosStatus {
+    @autoreleasepool {
+        if (@available(macOS 10.14, *)) {
+            UNUserNotificationCenter *center = notification_center();
+            if (!center)
+                return MacosStatus::Unsupported;
+            if (!state)
+                state = [[VuiNotificationTarget alloc] init];
+            auto *target = static_cast<VuiNotificationTarget *>(state);
+            if (!target || !callback)
+                return MacosStatus::Failed;
+            target->context_ = context;
+            target->callback_ = callback;
+            if (target->pending_.count >= 32 || [target->pending_ containsObject:@(request)])
+                return MacosStatus::Busy;
+            UNMutableNotificationContent *content = [[[UNMutableNotificationContent alloc] init] autorelease];
+            NSString *headline = native_string(title);
+            NSString *message = native_string(body);
+            if (!headline.length || !message)
+                return MacosStatus::InvalidArgument;
+            content.title = headline;
+            content.body = message;
+            UNNotificationRequest *item = [UNNotificationRequest requestWithIdentifier:[target identifier:request] content:content trigger:nil];
+            if (!target->pending_ || !item)
+                return MacosStatus::Failed;
+            [target->pending_ addObject:@(request)];
+            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                                  completionHandler:^(BOOL granted, NSError *error) {
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                      if (error || !granted) {
+                                          finish_notification(target, request, error ? MacosStatus::Failed : MacosStatus::Cancelled);
+                                          return;
+                                      }
+                                      if (!target->callback_)
+                                          return;
+                                      [center addNotificationRequest:item
+                                               withCompletionHandler:^(NSError *failure) {
+                                                 dispatch_async(dispatch_get_main_queue(), ^{
+                                                   finish_notification(target, request, failure ? MacosStatus::Failed : MacosStatus::Success);
+                                                 });
+                                               }];
+                                    });
+                                  }];
+            return MacosStatus::Success;
+        }
+        return MacosStatus::Unsupported;
+    }
+}
+auto macos_remove_notification(MacosWindow *window, uint64_t id) -> MacosStatus {
+    return window->notifications.remove(id);
+}
+auto MacosNotifications::remove(uint64_t id) -> MacosStatus {
+    @autoreleasepool {
+        UNUserNotificationCenter *center = notification_center();
+        if (!center)
+            return MacosStatus::Unsupported;
+        auto *target = static_cast<VuiNotificationTarget *>(state);
+        if (!target)
+            return MacosStatus::Success;
+        if ([target->pending_ containsObject:@(id)])
+            return MacosStatus::Busy;
+        NSArray *ids = @[ [target identifier:id] ];
+        [center removePendingNotificationRequestsWithIdentifiers:ids];
+        [center removeDeliveredNotificationsWithIdentifiers:ids];
+        return MacosStatus::Success;
+    }
+}
 auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
     @autoreleasepool {
         NSObject *token = window->requests[@(request)];
         if (!token)
             return false;
-        if (token == window->chooser) {
+        if ([token isKindOfClass:[VuiDesktopRequest class]]) {
+            if (((VuiDesktopRequest *)token)->printing_)
+                return false;
+            [(VuiDesktopRequest *)token finish:MacosStatus::Cancelled];
+        } else if (token == window->context_menu) {
+            NSMenu *menu = [[window->context_menu retain] autorelease];
+            window->context_menu = nil;
+            [window->requests removeObjectForKey:@(request)];
+            [menu cancelTracking];
+            window->callbacks.menu(window->context, request, 0);
+        } else if (token == window->chooser) {
             NSSavePanel *panel = [[window->chooser retain] autorelease];
             window->chooser = nil;
             [window->requests removeObjectForKey:@(request)];
@@ -1033,6 +1443,8 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
     }
 }
 } // namespace ffi
+
+#include "desktop.inc"
 
 @implementation VuiMacosFramelessWindow
 - (BOOL)canBecomeKeyWindow {
@@ -1049,9 +1461,18 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
 @end
 
 @implementation VuiMacosApplicationDelegate
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completion {
+    if (@available(macOS 11.0, *))
+        completion(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+    else
+        completion(UNNotificationPresentationOptionAlert);
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     for (NSWindow *window in sender.windows)
-        [window performClose:nil];
+        if ([window.delegate isKindOfClass:[VuiMacosDelegate class]])
+            [window.delegate windowShouldClose:window];
     return NSTerminateCancel;
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -1060,6 +1481,27 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
 @end
 
 @implementation VuiMacosDelegate
+- (void)trayClicked:(NSStatusBarButton *)sender {
+    if (!data_ || !data_->is_active() || data_->tray.button != sender)
+        return;
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
+        NSMenu *menu = [[data_->tray_menu retain] autorelease];
+        if (menu.numberOfItems)
+            [NSMenu popUpContextMenu:menu withEvent:event forView:sender];
+        return;
+    }
+    data_->callbacks.tray(data_->context, 0);
+}
+- (void)menuClicked:(NSMenuItem *)sender {
+    if (!data_ || !data_->is_active() || !sender.enabled)
+        return;
+    uint64_t action = [sender.representedObject unsignedLongLongValue];
+    if (sender.menu == data_->tray_menu)
+        data_->callbacks.tray(data_->context, action);
+    else if (sender.menu == data_->context_menu)
+        data_->menu_action = action;
+}
 - (void)appearanceChanged:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self->data_)
@@ -1073,10 +1515,12 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
     }
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-    if (data_) {
+    if (data_ && data_->is_active()) {
         ffi::MacosEvent event;
         event.kind = ffi::MacosEventKind::Close;
         data_->emit(event);
+        // A Dock quit can arrive while AppKit is waiting for the next NSEvent.
+        ffi::macos_post_empty_event();
     }
     return NO;
 }
@@ -1136,6 +1580,27 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
 @end
 
 @implementation VuiMacosView
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    if (!data_ || !data_->file_drop || !data_->is_active() || !(sender.draggingSourceOperationMask & NSDragOperationCopy))
+        return NSDragOperationNone;
+    return [sender.draggingPasteboard canReadObjectForClasses:@[ [NSURL class] ]
+                                                      options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }]
+               ? NSDragOperationCopy
+               : NSDragOperationNone;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if ([self draggingEntered:sender] != NSDragOperationCopy)
+        return NO;
+    NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[ [NSURL class] ]
+                                                                      options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+    if (urls.count > 4096)
+        return NO;
+    NSPoint point = [self convertPoint:sender.draggingLocation fromView:nil];
+    return ffi::emit_urls(urls, [&](const ffi::MacosBytes *values, size_t count) {
+        return data_ && data_->file_drop && data_->is_active() &&
+               data_->callbacks.drop(data_->context, point.x, point.y, values, count);
+    });
+}
 - (void)viewDidChangeEffectiveAppearance {
     [super viewDidChangeEffectiveAppearance];
     if (data_)

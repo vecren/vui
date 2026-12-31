@@ -1,6 +1,7 @@
 #include <rstd/macro.hpp>
 import rstd;
 import vui.examples;
+import vui.host.js;
 import vui.js;
 import vui.testing;
 
@@ -16,13 +17,16 @@ struct Options {
     Option<rstd::path::PathBuf> path;
     unsigned frames {};
     bool smoke {};
+    bool file_chooser {};
 };
 
 auto parse_args(int argc, char **argv, Options &options) -> bool {
     bool limited {};
     for (int i = 1; i < argc; ++i) {
         auto text = rstd::ffi::CStr::from_ptr(argv[i]).to_str().unwrap_or(""_str);
-        if (text == "--smoke"_str && !limited && !options.smoke) {
+        if (text == "--file-chooser"_str && !options.file_chooser) {
+            options.file_chooser = true;
+        } else if (text == "--smoke"_str && !limited && !options.smoke) {
             options.smoke = true;
         } else if (text == "--frames"_str && !limited && !options.smoke && i + 1 < argc) {
             char *args[] { argv[0], argv[++i] };
@@ -78,7 +82,7 @@ auto window(examples::Application &app, UiId root, cx::Composition &composition,
     return result;
 }
 
-auto run(js::Page &page, UiSession &session, examples::Application *app, unsigned frames) -> int {
+auto run(js::Page &page, UiSession &session, examples::Application *app, const Options &options) -> int {
     auto mounted = mount(session.document());
     if (mounted.is_err()) {
         rstd::io::eprintln("UI mount failed with error {}", unsigned(mounted.unwrap_err()));
@@ -87,8 +91,13 @@ auto run(js::Page &page, UiSession &session, examples::Application *app, unsigne
     auto root = mounted.unwrap();
     try {
         auto composition = cx::require(cx::Composition::create(session, root));
-        cx::require(composition.set_content(page.content()));
-        auto code = app ? window(*app, root, composition, frames) : smoke(session, composition);
+        auto content = page.content();
+        if (options.file_chooser && app) {
+            auto desktop = app->native().window().desktop();
+            content = cx::provide({ host::local_file_chooser.provides(desktop) }, rstd::move(content));
+        }
+        cx::require(composition.set_content(rstd::move(content)));
+        auto code = app ? window(*app, root, composition, options.frames) : smoke(session, composition);
         composition.close();
         return code;
     } catch (const cx::ComposeError &failure) {
@@ -101,10 +110,11 @@ auto run(js::Page &page, UiSession &session, examples::Application *app, unsigne
 int main(int argc, char **argv) {
     Options options;
     if (!parse_args(argc, argv, options)) {
-        rstd::io::eprintln("vui-js-run [--smoke | --frames N] <page.jsx|page.tsx|page.vjs>");
+        rstd::io::eprintln("vui-js-run [--smoke | --frames N] [--file-chooser] <page.jsx|page.tsx|page.vjs>");
         return 2;
     }
-    auto loaded = js::Page::load(options.path->as_path());
+    auto loaded = options.file_chooser ? js::Page::load_with(options.path->as_path(), { host::file_chooser_module() })
+                                     : js::Page::load(options.path->as_path());
     if (loaded.is_err()) {
         rstd::io::eprintln("{} {}", options.path->as_path(), loaded.unwrap_err());
         return 1;
@@ -113,11 +123,11 @@ int main(int argc, char **argv) {
     int code = 1;
     if (options.smoke) {
         UiSession session;
-        code = run(page, session, nullptr, 0);
+        code = run(page, session, nullptr, options);
     } else {
         examples::Application app;
         if (app.open("Vui Compose", width, height))
-            code = run(page, app.session, &app, options.frames);
+            code = run(page, app.session, &app, options);
     }
     page.close();
     auto failure = page.take_cleanup_error();

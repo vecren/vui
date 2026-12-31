@@ -27,6 +27,7 @@ auto open_path_call(String parent, ref<str> token, DesktopPathAction, rstd::os::
 auto file_manager_call(ref<rstd::path::Path> path, DesktopPathAction action) -> dbusto::Message;
 auto request_handle(const dbusto::Message &) -> Result<String, DesktopPortalError>;
 auto is_response(const dbusto::Message &) -> bool;
+auto response(const dbusto::Message &) -> Result<dbusto::PropertyMap, DesktopPortalError>;
 auto file_chooser_result(const dbusto::Message &) -> Result<Vec<String>, DesktopPortalError>;
 auto open_uri_result(const dbusto::Message &) -> Result<empty, DesktopPortalError>;
 } // namespace vui::host::detail::portal

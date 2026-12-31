@@ -3,6 +3,7 @@ module;
 #include <xcb/xcb.h>
 #include <xcb/xcbext.h>
 
+inline constexpr auto alias_XCB_CLIENT_MESSAGE = XCB_CLIENT_MESSAGE;
 inline constexpr auto alias_XCB_CONFIGURE_NOTIFY = XCB_CONFIGURE_NOTIFY;
 inline constexpr auto alias_XCB_COPY_FROM_PARENT = XCB_COPY_FROM_PARENT;
 inline constexpr auto alias_XCB_CURRENT_TIME = XCB_CURRENT_TIME;
@@ -14,6 +15,7 @@ inline constexpr auto alias_XCB_SELECTION_CLEAR = XCB_SELECTION_CLEAR;
 inline constexpr auto alias_XCB_SELECTION_NOTIFY = XCB_SELECTION_NOTIFY;
 inline constexpr auto alias_XCB_SELECTION_REQUEST = XCB_SELECTION_REQUEST;
 
+#undef XCB_CLIENT_MESSAGE
 #undef XCB_CONFIGURE_NOTIFY
 #undef XCB_COPY_FROM_PARENT
 #undef XCB_CURRENT_TIME
@@ -34,6 +36,7 @@ using ::XCB_ATOM_CARDINAL;
 using ::XCB_ATOM_INTEGER;
 using ::XCB_ATOM_STRING;
 using ::xcb_atom_t;
+using ::xcb_client_message_event_t;
 using ::xcb_connection_t;
 using ::XCB_CW_EVENT_MASK;
 using ::xcb_destroy_notify_event_t;
@@ -55,6 +58,7 @@ using ::xcb_translate_coordinates_reply_t;
 using ::XCB_WINDOW_CLASS_INPUT_OUTPUT;
 using ::xcb_window_t;
 
+inline constexpr auto XCB_CLIENT_MESSAGE = alias_XCB_CLIENT_MESSAGE;
 inline constexpr auto XCB_CONFIGURE_NOTIFY = alias_XCB_CONFIGURE_NOTIFY;
 inline constexpr auto XCB_COPY_FROM_PARENT = alias_XCB_COPY_FROM_PARENT;
 inline constexpr auto XCB_CURRENT_TIME = alias_XCB_CURRENT_TIME;

@@ -12,23 +12,23 @@ constexpr auto gallery_document = R"html(<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML
 <head>
   <title>Field notes — Document layout</title>
   <style type="text/css">
-    body { margin: 0; color: #e6e5de; background-color: #171b1b; font-family: "Noto Sans"; font-size: 15px; line-height: 23px; }
+    body { margin: 0; color: #f3f5f6; background-color: #121416; font-family: "Noto Sans"; font-size: 15px; line-height: 23px; }
     .paper { padding: 24px; }
-    .hero { padding: 20px; background-color: #202a29; border: 1px solid #3c504a; }
-    .eyebrow { color: #9ad7be; font-size: 12px; font-weight: bold; margin: 0 0 8px; }
-    h1 { color: #f7f2de; font-size: 34px; line-height: 41px; margin: 0 0 10px; }
-    h2 { color: #f7f2de; font-size: 21px; line-height: 27px; margin: 24px 0 8px; }
+    .hero { padding: 20px; background-color: #172331; border: 1px solid #354959; }
+    .eyebrow { color: #99bde4; font-size: 12px; font-weight: bold; margin: 0 0 8px; }
+    h1 { color: #f3f5f6; font-size: 34px; line-height: 41px; margin: 0 0 10px; }
+    h2 { color: #f3f5f6; font-size: 21px; line-height: 27px; margin: 24px 0 8px; }
     p { margin: 0 0 12px; }
     .hero p { margin-bottom: 0; }
-    .accent { color: #eec58c; }
-    a { color: #9ad7be; text-decoration: underline; }
-    pre { font-family: monospace; font-size: 13px; line-height: 21px; padding: 12px; margin: 8px 0 16px; background-color: #111715; border: 1px solid #374944; }
+    .accent { color: #99bde4; }
+    a { color: #99bde4; text-decoration: underline; }
+    pre { font-family: monospace; font-size: 13px; line-height: 21px; padding: 12px; margin: 8px 0 16px; background-color: #101316; border: 1px solid #303b45; }
     ol { padding-left: 28px; margin: 8px 0 14px; }
     li { margin: 0 0 7px; }
     table { width: 100%; margin-bottom: 16px; }
-    th, td { border: 1px solid #374944; padding: 7px; }
-    th { color: #a9e1ca; background-color: #202a29; text-align: left; }
-    .sample { color: #bdc7bf; }
+    th, td { border: 1px solid #303b45; padding: 7px; }
+    th { color: #99bde4; background-color: #172331; text-align: left; }
+    .sample { color: #bfcede; }
   </style>
 </head>
 <body>
@@ -41,7 +41,7 @@ constexpr auto gallery_document = R"html(<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML
     <h2>Inside a paragraph</h2>
     <p>Text can carry a small image <img src="gallery-swatch" alt="Color swatch" width="32" height="16"> or an <a href="#spacing">inline link</a>. Both follow the line when it wraps. 中文与 English 可以在同一段落中自然换行。</p>
     <p>Track the <span data-vui-inline="issue">#128</span> discussion or open <span data-vui-inline="issue">#96</span> to compare the previous layout.</p>
-    <p class="sample">This paragraph combines UTF-8 text, <strong>bold</strong>, <em>italic</em>, <span style="color: #eec58c; font-size: 19px;">larger type</span> and the entities &copy; and &amp;.</p>
+    <p class="sample">This paragraph combines UTF-8 text, <strong>bold</strong>, <em>italic</em>, <span style="color: #99bde4; font-size: 19px;">larger type</span> and the entities &copy; and &amp;.</p>
     <p><a href="#spacing">Read more about spacing and paragraph layout</a>.</p>
     <h2>Block spacing</h2>
     <ol start="3">
@@ -134,7 +134,7 @@ auto rich_text_sample() -> cx::Element {
     auto status = selection.value().is_empty() ? "HTML 4 · CSS"_Str
                                                : rstd::format("Activated {}", selection.value().as_str());
     auto content = cx::rich_text(rstd::move(document), *cx::require(options.get())).modifier(cx::Modifier {}.width(cx::Fill));
-    return cx::column({ .gap = 8 }, { label("Rich Text"_str, 20, foreground, true), label(status.as_str(), 13, muted), rstd::move(content) })
+    return cx::column({ .gap = 8 }, { label("Rich text"_str, 17, foreground, true), label(status.as_str(), 13, muted), rstd::move(content) })
         .hit_self(false)
         .modifier(cx::Modifier {}.width(cx::Fill));
 }

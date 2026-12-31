@@ -282,6 +282,41 @@ auto X11ClipboardOwner::write(ref<str> value) -> Result<empty, ClipboardError> {
     return Ok(empty {});
 }
 
+// XCB keeps errors from disappearing peers off the process-wide Xlib error handler.
+auto X11ClipboardOwner::offers_type(ffi::xcb_window_t source, ffi::xcb_atom_t property, ffi::xcb_atom_t type) const -> bool {
+    if (!connection_)
+        return false;
+    auto cookie = xcb_->xcb_get_property(connection_, 0, source, property, ffi::XCB_ATOM_ATOM, 0, 1024);
+    auto reply = xcb_->xcb_get_property_reply(connection_, cookie, nullptr);
+    if (!reply)
+        return false;
+    bool found {};
+    if (reply->type == ffi::XCB_ATOM_ATOM && reply->format == 32 && !reply->bytes_after) {
+        auto values = static_cast<const ffi::xcb_atom_t *>(xcb_->xcb_get_property_value(reply));
+        for (rstd::uint32_t i {}; i < reply->value_len; ++i)
+            if (values[i] == type) {
+                found = true;
+                break;
+            }
+    }
+    ffi::free(reply);
+    return found;
+}
+
+void X11ClipboardOwner::send_message(ffi::xcb_window_t destination, ffi::xcb_atom_t type, const rstd::uint32_t (&data)[5]) const {
+    if (!connection_)
+        return;
+    ffi::xcb_client_message_event_t message {};
+    message.response_type = ffi::XCB_CLIENT_MESSAGE;
+    message.window = destination;
+    message.type = type;
+    message.format = 32;
+    for (unsigned i {}; i < 5; ++i)
+        message.data.data32[i] = data[i];
+    xcb_->xcb_send_event(connection_, 0, destination, 0, reinterpret_cast<const char *>(&message));
+    xcb_->xcb_flush(connection_);
+}
+
 void X11ClipboardOwner::dispatch() {
     if (!connection_)
         return;

@@ -53,6 +53,8 @@ class X11ClipboardOwner {
     ~X11ClipboardOwner() { close(); }
     auto open(const char *display) -> bool;
     auto write(ref<str> value) -> Result<empty, ClipboardError>;
+    auto offers_type(ffi::xcb_window_t source, ffi::xcb_atom_t property, ffi::xcb_atom_t type) const -> bool;
+    void send_message(ffi::xcb_window_t destination, ffi::xcb_atom_t type, const rstd::uint32_t (&data)[5]) const;
     void dispatch();
     void expire();
     auto wait(Index milliseconds) const -> Index;

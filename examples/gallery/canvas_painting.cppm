@@ -20,9 +20,6 @@ constexpr usize stroke_limit(48), point_limit(256);
 constexpr Scalar brush_widths[painting_brush_count]{2.5, 5, 9};
 const auto board = Color::from_srgba8(23, 27, 38).unwrap();
 const auto ink_color = Color::from_srgba8(236, 239, 250).unwrap();
-const auto turquoise = Color::from_srgba8(117, 228, 214).unwrap();
-const auto periwinkle = Color::from_srgba8(160, 164, 249).unwrap();
-const auto gold = Color::from_srgba8(246, 204, 131).unwrap();
 
 auto board_shape(Size size) -> Shape {
     return Shape::rounded_rect({0, 0, size.width, size.height}, panel_radius);
@@ -55,13 +52,13 @@ void draw_rosette(Canvas &canvas, Size size) {
     const auto radius = rstd::min(size.width, size.height) * .425;
     constexpr Scalar rings[]{.25, .48, .73, .96, 1.07};
     for (const auto ring : rings)
-        canvas.border(Shape::circle(center, radius * ring), .75, periwinkle.modulate(white(.19f)));
+        canvas.border(Shape::circle(center, radius * ring), .75, pressed_accent.modulate(white(.19f)));
     for (Index i{}; i < petals; ++i) {
         const auto angle = Scalar(i) * canvas_turn / petals;
         const auto start = polar(center, radius * .29, angle);
         const auto end = polar(center, radius * 1.07, angle);
-        stroke_segment(canvas, start, end, .65, periwinkle.modulate(white(.12f)));
-        canvas.fill(Shape::circle(end, 1.25), turquoise.modulate(white(.65f)));
+        stroke_segment(canvas, start, end, .65, pressed_accent.modulate(white(.12f)));
+        canvas.fill(Shape::circle(end, 1.25), accent.modulate(white(.65f)));
     }
 
     const auto width = rstd::min(Scalar(1.7), rstd::cmp::max(Scalar(.8), radius * .010));
@@ -69,13 +66,13 @@ void draw_rosette(Canvas &canvas, Size size) {
         const auto main = polar(center, radius * outer, a * t + rotation);
         return polar(main, radius * inner, -Scalar(b) * t + rotation);
     };
-    stroke_curve(canvas, 480, width, turquoise.modulate(white(.84f)), [&](Scalar t) {
+    stroke_curve(canvas, 480, width, accent.modulate(white(.84f)), [&](Scalar t) {
         return hypotrochoid(canvas_turn * t, .61, .35, 5, 7, 0);
     });
-    stroke_curve(canvas, 420, width * .77, periwinkle.modulate(white(.68f)), [&](Scalar t) {
+    stroke_curve(canvas, 420, width * .77, pressed_accent.modulate(white(.68f)), [&](Scalar t) {
         return hypotrochoid(canvas_turn * t, .40, .32, 7, 5, canvas_turn / (2 * petals));
     });
-    stroke_curve(canvas, 240, width * .82, gold.modulate(white(.85f)), [&](Scalar t) {
+    stroke_curve(canvas, 240, width * .82, foreground.modulate(white(.85f)), [&](Scalar t) {
         const auto angle = canvas_turn * t;
         return polar(center, radius * .275 * rstd::f64(6 * angle).cos().to_primitive(), angle);
     });

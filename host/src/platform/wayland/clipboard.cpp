@@ -2,6 +2,7 @@ module vui.host;
 import :platform.wayland.clipboard;
 import :platform.wayland.ffi;
 import :platform.linux.ffi;
+import :desktop;
 import vui.render;
 
 namespace vui::host::detail {
@@ -44,7 +45,7 @@ void WaylandClipboard::emit_result(Serial id, ReadResult result) {
     emit_(sink_, rstd::move(event));
 }
 
-auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image) -> ReadResult {
+auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin, Option<ClipboardImageFormat> image, bool dropping) -> ReadResult {
     const auto maximum = image ? ClipboardImage::limit : limit;
     Vec<u8> bytes;
     bool overflow {}, discard {};
@@ -124,7 +125,9 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin, Option<Clipboar
         error = Some(ClipboardError::Unavailable);
     if (error.is_none() && overflow)
         error = Some(ClipboardError::Limit);
-    if (error.is_none() && image) {
+    if (error.is_none() && dropping)
+        result.uris = parse_file_drop(bytes.as_slice());
+    else if (error.is_none() && image) {
         if (bytes.is_empty())
             error = Some(ClipboardError::Failed);
         else
@@ -164,7 +167,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin, Option<Clipboar
     return result;
 }
 
-auto WaylandClipboard::start(int fd, Serial id, bool latin, Option<ClipboardImageFormat> image) -> Result<empty, ClipboardError> {
+auto WaylandClipboard::start(int fd, Serial id, bool latin, Option<ClipboardImageFormat> image, Drop drop) -> Result<empty, ClipboardError> {
     if (waker_.is_none()) {
         ffi::close(fd);
         return Err(ClipboardError::Unavailable);
@@ -175,8 +178,8 @@ auto WaylandClipboard::start(int fd, Serial id, bool latin, Option<ClipboardImag
         return Err(ClipboardError::Failed);
     }
     auto state = rstd::sync::Arc<ReadState>::make(cancel);
-    auto task = rstd::thread::spawn([fd, latin, image, shared = state.clone(), wake = FrameWaker(*waker_)]() mutable {
-        auto result = read_pipe(fd, shared->cancel_fd, latin, image);
+    auto task = rstd::thread::spawn([fd, latin, image, dropping = drop.offer != nullptr, shared = state.clone(), wake = FrameWaker(*waker_)]() mutable {
+        auto result = read_pipe(fd, shared->cancel_fd, latin, image, dropping);
         {
             auto lock = shared->result.lock().unwrap();
             *lock = Some(rstd::move(result));
@@ -187,7 +190,9 @@ auto WaylandClipboard::start(int fd, Serial id, bool latin, Option<ClipboardImag
         ffi::close(fd);
         return Err(ClipboardError::Failed);
     }
-    reads_.push(Box<Read>::make(id, rstd::move(state), rstd::move(task).unwrap()));
+    auto read = Box<Read>::make(id, rstd::move(state), rstd::move(task).unwrap());
+    read->drop = drop;
+    reads_.push(rstd::move(read));
     return Ok(empty {});
 }
 
@@ -200,7 +205,7 @@ void WaylandClipboard::cancel(Read &read, rstd::uint64_t value) {
 
 void WaylandClipboard::cancel_reads() {
     for (auto &read : reads_) {
-        if (!read->reported) {
+        if (!read->reported && !read->drop.offer) {
             cancel(*read, 1);
             read->reported = true;
             emit_result(read->id, ReadResult { TextInput {}, Some(ClipboardError::Unavailable) });
@@ -328,7 +333,9 @@ void WaylandClipboard::mime(void *data, ffi::wl_data_offer *native, const char *
             return;
         }
     }
-    if (*value == "text/plain;charset=utf-8"_str)
+    if (*value == "text/uri-list"_str)
+        entry->uri_list = true;
+    else if (*value == "text/plain;charset=utf-8"_str)
         entry->utf8 = true;
     else if (*value == "text/plain;charset=UTF-8"_str)
         entry->upper = true;
@@ -351,6 +358,76 @@ void WaylandClipboard::data_offer(void *data, ffi::wl_data_device *, ffi::wl_dat
     self.offers_.push({ native });
     if (ffi::offer_listener(native, &self.offer_listener_, &self))
         self.failed_ = true;
+}
+
+void WaylandClipboard::update_drag(ffi::wl_fixed_t x, ffi::wl_fixed_t y) {
+    if (!drag_)
+        return;
+    drag_position_ = { ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y) };
+    auto accepted = drop_position_(sink_, drag_surface_, drag_position_).is_some();
+    if (accepted != drag_accepted_) {
+        drag_accepted_ = accepted;
+        ffi::offer_accept(drag_, drag_serial_, accepted ? "text/uri-list" : nullptr);
+    }
+}
+
+void WaylandClipboard::enter(void *data, ffi::wl_data_device *, rstd::uint32_t serial, ffi::wl_surface *surface,
+                             ffi::wl_fixed_t x, ffi::wl_fixed_t y, ffi::wl_data_offer *native) {
+    auto &self = *static_cast<WaylandClipboard *>(data);
+    leave(data, nullptr);
+    auto entry = self.offer(native);
+    if (!entry)
+        return;
+    if (!self.drops_enabled_ || !self.drop_position_ || !entry->uri_list || self.reads_.len() >= usize(16) ||
+        self.drops_.len() >= usize(16)) {
+        ffi::offer_accept(native, serial, nullptr);
+        self.remove_offer(native);
+        return;
+    }
+    self.drag_ = native;
+    self.drag_surface_ = surface;
+    self.drag_serial_ = serial;
+    if (ffi::offer_has_actions(native))
+        ffi::offer_copy(native);
+    self.update_drag(x, y);
+}
+
+void WaylandClipboard::leave(void *data, ffi::wl_data_device *) {
+    auto &self = *static_cast<WaylandClipboard *>(data);
+    self.remove_offer(self.drag_);
+    self.drag_ = nullptr;
+    self.drag_surface_ = nullptr;
+    self.drag_accepted_ = false;
+}
+
+void WaylandClipboard::drop(void *data, ffi::wl_data_device *) {
+    auto &self = *static_cast<WaylandClipboard *>(data);
+    auto entry = self.offer(self.drag_);
+    const bool actions = entry && ffi::offer_has_actions(self.drag_);
+    if (entry && self.drag_accepted_ && (!actions || entry->copy)) {
+        auto point = self.drop_position_(self.sink_, self.drag_surface_, self.drag_position_);
+        if (point && self.receive(self.drag_, "text/uri-list", 0, false, None(), { self.drag_, *point, actions }).is_ok())
+            self.drag_ = nullptr; // The read owns the offer until completion, even after leave.
+    }
+    leave(data, nullptr);
+}
+
+void WaylandClipboard::cancel_drops() {
+    leave(this, nullptr);
+    for (auto &read : reads_)
+        if (read->drop.offer && !read->reported) {
+            cancel(*read, 1);
+            read->reported = true;
+            remove_offer(read->drop.offer);
+        }
+}
+
+void WaylandClipboard::set_file_drop(bool enabled) {
+    drops_enabled_ = enabled;
+    if (!enabled) {
+        cancel_drops();
+        drops_.clear();
+    }
 }
 
 void WaylandClipboard::selection(void *data, ffi::wl_data_device *, ffi::wl_data_offer *native) {
@@ -379,6 +456,7 @@ void WaylandClipboard::create_device() {
 }
 
 void WaylandClipboard::clear_device() {
+    cancel_drops();
     while (!sources_.is_empty())
         remove_source(sources_[usize(0)]->native);
     for (auto entry : offers_)
@@ -499,17 +577,29 @@ auto WaylandClipboard::request(Serial id, ClipboardRead read) -> Result<empty, C
         return Err(ClipboardError::Failed);
     if (!device_)
         return Err(ClipboardError::Unsupported);
+    drain();
     auto entry = offer(selection_);
     if (!entry || selection_left_)
         return Err(ClipboardError::Unavailable);
     const auto image = read == ClipboardRead::ImageOrText ? entry->image : None<ClipboardImageFormat>();
     if (!image && !entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text && !entry->latin)
         return Err(ClipboardError::Unsupported);
-    drain();
+    auto latin = !entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text;
+    auto mime = image ? ClipboardImage::mime_types[unsigned(*image)] : entry->utf8      ? "text/plain;charset=utf-8"
+                                                                   : entry->upper       ? "text/plain;charset=UTF-8"
+                                                                   : entry->plain       ? "text/plain"
+                                                                   : entry->utf8_string ? "UTF8_STRING"
+                                                                   : entry->text        ? "TEXT"
+                                                                                        : "STRING";
+    return receive(entry->native, mime, id, latin, image, {});
+}
+
+auto WaylandClipboard::receive(ffi::wl_data_offer *native, const char *mime, Serial id, bool latin,
+                               Option<ClipboardImageFormat> image, Drop drop) -> Result<empty, ClipboardError> {
     if (reads_.len() >= usize(32))
         return Err(ClipboardError::Limit);
     for (const auto &read : reads_)
-        if (read->id == id)
+        if (id && read->id == id)
             return Err(ClipboardError::Failed);
     int fds[2];
     if (ffi::make_pipe(fds) < 0)
@@ -519,19 +609,12 @@ auto WaylandClipboard::request(Serial id, ClipboardRead read) -> Result<empty, C
         ffi::close(fds[1]);
         return Err(ClipboardError::Failed);
     }
-    auto latin = !entry->utf8 && !entry->upper && !entry->plain && !entry->utf8_string && !entry->text;
-    auto started = start(fds[0], id, latin, image);
+    auto started = start(fds[0], id, latin, image, drop);
     if (started.is_err()) {
         ffi::close(fds[1]);
         return started;
     }
-    auto mime = image ? ClipboardImage::mime_types[unsigned(*image)] : entry->utf8      ? "text/plain;charset=utf-8"
-                                                                   : entry->upper       ? "text/plain;charset=UTF-8"
-                                                                   : entry->plain       ? "text/plain"
-                                                                   : entry->utf8_string ? "UTF8_STRING"
-                                                                   : entry->text        ? "TEXT"
-                                                                                        : "STRING";
-    ffi::offer_receive(entry->native, mime, fds[1]);
+    ffi::offer_receive(native, mime, fds[1]);
     ffi::close(fds[1]);
     return Ok(empty {});
 }
@@ -571,7 +654,15 @@ void WaylandClipboard::drain() {
             read.complete = true;
             if (!read.reported) {
                 read.reported = true;
-                emit_result(read.id, rstd::move(result).unwrap());
+                if (auto native = read.drop.offer) {
+                    if (!result->uris.is_empty() && drops_.len() < usize(16)) {
+                        drops_.push(DesktopEvent::FileDrop(read.drop.position, rstd::move(result->uris)));
+                        if (read.drop.finish)
+                            ffi::offer_finish(native);
+                    }
+                    remove_offer(native);
+                } else
+                    emit_result(read.id, rstd::move(result).unwrap());
             }
         }
         if (read.complete && read.worker.is_finished()) {
@@ -622,6 +713,7 @@ void WaylandClipboard::close() {
         auto read = reads_.remove(usize(0));
         (void)rstd::move(read->worker).join();
     }
+    set_file_drop(false);
     clear_device();
     if (manager_)
         ffi::destroy_manager(manager_);

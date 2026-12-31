@@ -34,7 +34,7 @@ class MacosWindow {
     auto open(const char *title, Index width, Index height, WindowDecoration decoration) -> bool;
     void deactivate();
     auto alive() const -> bool;
-    auto pump(Index milliseconds, int runtime_fd = -1) -> bool;
+    static auto pump(Index milliseconds, slice<int> runtime_fds = {}) -> bool;
     auto synchronize() -> bool;
     auto snapshot() -> MacosSnapshot;
     auto view() const -> MacosSnapshot;
@@ -62,6 +62,16 @@ class MacosWindow {
     auto open_uri(Serial request, const OpenUriOptions &options) -> Result<empty, DesktopPortalError>;
     auto open_path(Serial request, DesktopPathAction action, ref<rstd::path::Path> path)
         -> Result<empty, DesktopPortalError>;
+    auto set_file_drop(bool enabled) -> Result<empty, DesktopPortalError>;
+    auto set_system_tray(const TrayOptions &options) -> Result<empty, DesktopPortalError>;
+    auto remove_system_tray() -> Result<empty, DesktopPortalError>;
+    auto show_native_menu(Serial request, Point position, const NativeMenu &menu) -> Result<empty, DesktopPortalError>;
+    auto register_global_shortcut(Serial id, const GlobalShortcut &shortcut) -> Result<empty, DesktopPortalError>;
+    auto unregister_global_shortcut(Serial id) -> Result<empty, DesktopPortalError>;
+    auto show_notification(Serial id, const DesktopNotification &notification) -> Result<empty, DesktopPortalError>;
+    auto desktop_capabilities() const -> DesktopCapabilities;
+    auto submit_desktop(Serial request, const DesktopAction &action) -> DesktopResult;
+    auto remove_notification(Serial id) -> DesktopResult;
     auto cancel_desktop_request(Serial request) -> bool;
 };
 } // namespace vui::host::detail

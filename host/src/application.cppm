@@ -3,6 +3,7 @@ export import :diagnostics;
 import :frames;
 import :runner;
 import :window;
+import :desktop_services;
 using namespace rstd::prelude;
 
 export namespace vui::host {
@@ -41,7 +42,9 @@ struct WindowDriver {
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error>;
 // UI methods and hooks run on the calling thread; renderer access stays private.
 class Application {
+    friend class WindowGroup;
     struct Execution;
+    DesktopRuntime runtime_;
     Window window_;
     gpu::Renderer renderer_;
     UiSession session_;
@@ -49,12 +52,14 @@ class Application {
     Option<RenderThreadInit> render_thread_init_;
     Serial frame_interval_ns_ {};
     gpu::PresentMode presentation_ { gpu::PresentMode::Fifo };
-    bool opened_ {}, running_ {}, finished_ {};
+    bool opened_ {}, running_ {}, finished_ {}, grouped_ {};
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
     using ErrorCallback = dyn<rstd::FnMut<void(const RunError &)>>;
     auto observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease>;
     auto open_embedded(const ApplicationOptions &options) -> Result<empty, OpenError>;
     auto start(const ApplicationOptions &options, bool windowed) -> Result<empty, OpenError>;
+    auto start() -> Result<empty, RunError>;
+    void finish();
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake, mut_ref<ErrorCallback> before_error_close)
         -> Result<RunStats, RunError>;
 
@@ -62,6 +67,7 @@ class Application {
     Application();
     Application(const Application &) = delete;
     ~Application();
+    auto desktop_runtime() const -> DesktopRuntime { return runtime_; }
     auto window() -> Window & { return window_; }
     auto session() -> UiSession & { return session_; }
     // Producer contexts obtain a shared device before the renderer thread starts.
@@ -106,6 +112,48 @@ class Application {
         requires rstd::Impled<Hooks, RunHooks>
     auto run(Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {}) -> Result<RunStats, RunError> {
         return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref(), ErrorCallback::from_ref(before_error_close).as_mut_ref());
+    }
+};
+
+struct WindowId {
+    Serial value {};
+    auto operator==(const WindowId &) const -> bool = default;
+};
+enum class WindowPhase { Open,
+                         Running,
+                         Closing };
+using WindowResult = Result<RunStats, RunError>;
+
+class WindowGroup {
+    struct Entry;
+    DesktopRuntime runtime_;
+    Vec<Box<Entry>> entries_;
+    Serial next_id_ { 1 };
+    bool driving_ {}, stopping_ {};
+    using Closed = dyn<rstd::FnMut<void(WindowId, const WindowResult &)>>;
+    auto open_impl(ApplicationOptions, Box<dyn<RunHooks>>, Box<Application::WakeCallback>) -> Result<WindowId, OpenError>;
+    auto run_impl(mut_ref<Closed>) -> Result<empty, RunError>;
+    auto lookup(WindowId id) -> Entry *;
+
+  public:
+    WindowGroup();
+    ~WindowGroup();
+    auto desktop_runtime() const -> DesktopRuntime { return runtime_; }
+    WindowGroup(const WindowGroup &) = delete;
+    auto operator=(const WindowGroup &) -> WindowGroup & = delete;
+    template <class Hooks, class Wake = detail::AdvanceOnWake>
+        requires rstd::Impled<Hooks, RunHooks>
+    auto open(ApplicationOptions options, Hooks hooks, Wake wake = {}) -> Result<WindowId, OpenError> {
+        return open_impl(options, Box<dyn<RunHooks>>::make(rstd::move(hooks)), Box<Application::WakeCallback>::make(rstd::move(wake)));
+    }
+    auto get(WindowId id) -> Application *;
+    auto phase(WindowId id) -> Option<WindowPhase>;
+    auto size() const -> usize { return entries_.len(); }
+    auto request_close(WindowId id) -> bool;
+    void request_close_all();
+    template <class F>
+    auto run(F &&closed) -> Result<empty, RunError> {
+        return run_impl(Closed::from_ref(closed).as_mut_ref());
     }
 };
 } // namespace vui::host

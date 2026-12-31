@@ -98,10 +98,12 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
         return Err(OpenError { OpenStage::Window, WindowBackend::Win32 });
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::move(wake));
+    desktop_closed_ = false;
     impl_->observed_revision = 0;
     return Ok(empty {});
 }
 void Window::close() {
+    close_desktop();
     if (impl_->wake.is_some())
         (*impl_->wake)->close();
     if (impl_->native.is_some())
@@ -180,6 +182,76 @@ auto Window::watch_desktop_appearance() -> Result<empty, DesktopPortalError> {
     if (!configured())
         return Err(DesktopPortalError::Unavailable);
     return (*impl_->native)->desktop().watch_appearance();
+}
+auto Window::set_file_drop(bool enabled) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.set_file_drop(enabled);
+    });
+}
+auto Window::set_system_tray(TrayOptions options) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.set_tray(rstd::move(options));
+    });
+}
+auto Window::remove_system_tray() -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.remove_tray();
+    });
+}
+auto Window::show_native_menu(Serial request, Point position, const NativeMenu &menu) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().show_menu(request, position, menu);
+}
+auto Window::register_global_shortcut(Serial id, GlobalShortcut shortcut) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.register_shortcut(id, shortcut);
+    });
+}
+auto Window::unregister_global_shortcut(Serial id) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.unregister_shortcut(id);
+    });
+}
+auto Window::show_notification(Serial id, DesktopNotification notification) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.notify(id, notification);
+    });
+}
+auto Window::desktop_capabilities() const -> DesktopCapabilities {
+    return {
+        .notification_removal = true,
+        .screenshot = true,
+        .print_pdf_file = true,
+        .account = true,
+        .location = true,
+        .inhibit_flags = DesktopInhibit::Suspend | DesktopInhibit::Idle,
+        .notifications = true,
+    };
+}
+auto Window::remove_notification(Serial id) -> DesktopResult {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->run_desktop([&](detail::Win32Desktop &desktop) {
+        return desktop.remove_notification(id);
+    });
+}
+auto Window::submit_desktop(Serial request, DesktopAction action) -> DesktopResult {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().submit(request, rstd::move(action));
 }
 auto Window::request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError> {
     if (!configured())
@@ -282,6 +354,43 @@ auto Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
 auto Window::displays() const -> DisplaySnapshot {
     return { configured() ? DisplayStatus::Unsupported : DisplayStatus::Unavailable };
 }
+auto Window::wait_any(slice<WindowWait> windows, Index timeout) -> Result<empty, gpu::Error> {
+    if (!detail::validate_window_wait(windows))
+        return Err(gpu::Error { gpu::Stage::State });
+    UiSession *runtime {};
+    auto sources = Vec<detail::Win32Signal::Source>::with_capacity(windows.len());
+    timeout = rstd::min(timeout, Index(0xfffffffeu));
+    for (const auto &target : windows) {
+        if (!target.window->impl_->native || !target.window->impl_->wake)
+            return Err(gpu::Error { gpu::Stage::State });
+        const auto &window = *target.window->impl_;
+        const auto &native = **window.native;
+        if (!native.alive())
+            timeout = 0;
+        sources.push({ native.changed_signal(), (**window.wake).signal, native.thread_handle() });
+        if (target.session) {
+            auto turn = target.session->local_wait();
+            if (turn.immediate)
+                timeout = 0;
+            if (turn.active) {
+                // Each current-thread runtime owns a separate IOCP. Only one can park this thread.
+                if (runtime && runtime != target.session)
+                    timeout = rstd::min(timeout, Index(8));
+                else
+                    runtime = target.session;
+            }
+        }
+    }
+    if (!timeout)
+        return Ok(empty {});
+    auto interrupt = runtime ? runtime->local_waker() : None<FrameWaker>();
+    auto park = [&] {
+        return runtime->park_local(rstd::time::Duration::from_millis(u64(timeout))).is_ok();
+    };
+    if (!detail::Win32Signal::wait_any(sources.as_slice(), timeout, rstd::move(interrupt), park))
+        return Err(gpu::Error { gpu::Stage::Surface });
+    return Ok(empty {});
+}
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     return wait(milliseconds, nullptr);
 }
@@ -295,7 +404,7 @@ auto Window::wait(Index milliseconds, UiSession *session) -> Result<WindowEvents
     detail::WindowWake reason {};
     bool woke = wake.take(reason);
     auto before = native.view();
-    if (!woke && !before.redraw && before.revision == impl_->observed_revision) {
+    if (milliseconds && !woke && !before.redraw && before.revision == impl_->observed_revision) {
         auto timeout = milliseconds > 0xfffffffeu ? 0xfffffffeu : milliseconds;
         auto interrupt = session && timeout ? session->local_waker() : None<FrameWaker>();
         auto park = [&] {
@@ -310,7 +419,7 @@ auto Window::wait(Index milliseconds, UiSession *session) -> Result<WindowEvents
     impl_->observed_revision = value.revision;
     auto scale = Scalar(value.dpi) / Scalar(96);
     Size logical { Scalar(value.width) / scale, Scalar(value.height) / scale };
-    return Ok(
+    return deliver_desktop(
         WindowEvents { rstd::move(value.input),
                        { logical, scale, value.revision + 1, Some(PixelSize { value.width, value.height }), value.corners },
                        redraw,
@@ -320,7 +429,8 @@ auto Window::wait(Index milliseconds, UiSession *session) -> Result<WindowEvents
                        Some(bool(value.minimized)),
                        {},
                        reason == detail::WindowWake::Renderer,
-                       rstd::move(value.desktop) });
+                       rstd::move(value.desktop),
+                       reason >= detail::WindowWake::Application });
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())

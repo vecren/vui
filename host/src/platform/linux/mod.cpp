@@ -5,6 +5,7 @@ import :platform.window_owner;
 import vvk;
 import :platform.linux.ffi;
 import :platform.linux.portal_client;
+import :platform.linux.services;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -78,8 +79,11 @@ struct PortalRequest {
     Option<FileChooserOptions> files;
     OpenUriOptions uri;
     Option<detail::OpenPath> path;
+    Option<PortalAction> action;
 
     auto start(detail::LinuxPortal &portal, String parent) -> Result<empty, DesktopPortalError> {
+        if (action)
+            return portal.submit(id, rstd::move(parent), rstd::move(*action));
         if (files)
             return portal.choose_files(id, rstd::move(parent), rstd::move(*files));
         if (path)
@@ -87,6 +91,8 @@ struct PortalRequest {
         return portal.open_uri(id, rstd::move(parent), rstd::move(uri));
     }
     auto failed(DesktopPortalError error) const -> DesktopEvent {
+        if (action)
+            return DesktopEvent::Update(id, PortalUpdate::Finished(Err(error)));
         return files ? DesktopEvent::Files(id, Err(error)) : DesktopEvent::Uri(id, Err(error));
     }
 };
@@ -99,6 +105,14 @@ struct Window::Impl {
     Option<detail::WindowOwner<detail::EmbeddedWindow>> embedded;
     Option<rstd::sync::Arc<WakeState>> wake;
     Option<Box<detail::LinuxPortal>> portal;
+    Option<Box<detail::LinuxServices>> services;
+    auto shell() -> detail::LinuxServices & {
+        if (!services)
+            services = Some(Box<detail::LinuxServices>::make(FrameWaker::make([state = wake->clone()] {
+                return state->request(detail::WindowWake::Application);
+            })));
+        return **services;
+    }
     // Wayland exports the parent asynchronously on the window event queue.
     Vec<PortalRequest> pending_portal;
     Vec<DesktopEvent> desktop_events;
@@ -125,18 +139,25 @@ struct Window::Impl {
             return Ok(Some(String::make(""_str)));
         return Err(DesktopPortalError::Unavailable);
     }
+    auto pending_request(Serial id) const -> bool {
+        if ((wayland && (*wayland)->menu_request_pending(id)) || (x11 && (*x11)->menu_request_pending(id)) ||
+            (portal && (*portal)->contains(id)))
+            return true;
+        for (const auto &waiting : pending_portal)
+            if (waiting.id == id)
+                return true;
+        for (const auto &event : desktop_events)
+            if (event.request_id() == id)
+                return true;
+        return false;
+    }
     auto request_portal(PortalRequest request) -> Result<empty, DesktopPortalError> {
         if (!request.id)
             return Err(DesktopPortalError::InvalidArgument);
         if (!wake)
             return Err(DesktopPortalError::Unavailable);
-        for (const auto &waiting : pending_portal)
-            if (waiting.id == request.id)
-                return Err(DesktopPortalError::Busy);
-        for (const auto &event : desktop_events)
-            if ((event.is_Files() && event.as_Files().request == request.id) ||
-                (event.is_Uri() && event.as_Uri().request == request.id))
-                return Err(DesktopPortalError::Busy);
+        if (pending_request(request.id))
+            return Err(DesktopPortalError::Busy);
         auto parent = portal_parent();
         if (parent.is_err())
             return Err(parent.unwrap_err());
@@ -169,6 +190,16 @@ struct Window::Impl {
         if (portal)
             for (auto &event : (*portal)->take_events())
                 desktop_events.push(rstd::move(event));
+        if (services)
+            (*services)->take_events(desktop_events);
+        if (wayland) {
+            (*wayland)->take_menu_events(desktop_events);
+            (*wayland)->take_file_drops(desktop_events);
+        }
+        if (x11) {
+            (*x11)->take_menu_events(desktop_events);
+            (*x11)->take_file_drops(desktop_events);
+        }
         return rstd::exchange(desktop_events, Vec<DesktopEvent> {});
     }
 };
@@ -219,6 +250,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
             impl_->wayland = Some(rstd::move(window));
             impl_->selected = WindowBackend::Wayland;
             impl_->wake = Some(rstd::move(wake));
+            desktop_closed_ = false;
             impl_->observed_revision = 0;
             impl_->observed_display_revision = 0;
             return Ok(empty {});
@@ -240,6 +272,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     impl_->x11 = Some(rstd::move(window));
     impl_->selected = WindowBackend::X11;
     impl_->wake = Some(rstd::move(wake));
+    desktop_closed_ = false;
     impl_->observed_revision = 0;
     impl_->observed_display_revision = 0;
     return Ok(empty {});
@@ -262,6 +295,7 @@ auto Window::open_embedded(const char *socket) -> Result<empty, gpu::Error> {
             return Err(gpu::Error { gpu::Stage::Surface });
     }
     impl_->embedded = Some(rstd::move(window));
+    desktop_closed_ = false;
     impl_->selected = WindowBackend::Embedded;
     impl_->wake = Some(rstd::move(wake));
     impl_->observed_revision = 0;
@@ -277,8 +311,10 @@ auto Window::make_embedded_output(vrento::vulkan::DeviceSession session) -> Opti
     return Some(detail::make_embed_output(rstd::move(session), rstd::move(*link)));
 }
 void Window::close() {
+    close_desktop();
     impl_->pending_portal.clear();
     impl_->desktop_events.clear();
+    impl_->services = None();
     impl_->portal = None();
     if (impl_->wake.is_some())
         (*impl_->wake)->close();
@@ -353,6 +389,96 @@ auto Window::make_waker(detail::WindowWake reason) const -> Option<FrameWaker> {
 auto Window::wake_stats() const -> WakeStats {
     return impl_->wake.is_some() ? (*impl_->wake)->snapshot() : WakeStats { 0, 0, 0, false, true };
 }
+auto Window::set_file_drop(bool enabled) -> DesktopResult {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    if (impl_->embedded)
+        return Err(DesktopPortalError::Unsupported);
+    const bool ready = impl_->wayland ? (*impl_->wayland)->set_file_drop(enabled) : (*impl_->x11)->set_file_drop(enabled);
+    if (!ready)
+        return Err(DesktopPortalError::Unsupported);
+    return Ok(empty {});
+}
+auto Window::set_system_tray(TrayOptions options) -> DesktopResult {
+    auto valid = detail::validate_tray(options);
+    if (!valid)
+        return valid;
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    return impl_->shell().tray(rstd::move(options));
+}
+auto Window::remove_system_tray() -> DesktopResult {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    if (!impl_->services)
+        return Ok(empty {});
+    return impl_->shell().remove(DesktopService::Tray, 0);
+}
+auto Window::show_native_menu(Serial request, Point position, const NativeMenu &menu) -> DesktopResult {
+    auto valid = detail::validate_menu(request, position, menu);
+    if (!valid)
+        return valid;
+    if (impl_->pending_request(request))
+        return Err(DesktopPortalError::Busy);
+    if (impl_->wayland)
+        return (*impl_->wayland)->show_native_menu(request, position, menu);
+    if (impl_->x11)
+        return (*impl_->x11)->show_native_menu(request, position, menu);
+    return Err(DesktopPortalError::Unavailable);
+}
+auto Window::register_global_shortcut(Serial id, GlobalShortcut shortcut) -> DesktopResult {
+    auto valid = detail::validate_shortcut(id, shortcut);
+    if (!valid)
+        return valid;
+    auto parent = shortcut_parent();
+    if (!parent)
+        return Err(parent.unwrap_err());
+    return impl_->shell().shortcut(id, rstd::move(shortcut), rstd::move(*parent));
+}
+auto Window::shortcut_parent() -> DesktopOutcome<String> {
+    auto parent = impl_->portal_parent();
+    if (!parent)
+        return Err(parent.unwrap_err());
+    return Ok(*parent ? rstd::move(**parent) : String::make());
+}
+auto Window::unregister_global_shortcut(Serial id) -> DesktopResult {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    if (!impl_->services || !id)
+        return Err(DesktopPortalError::InvalidArgument);
+    return impl_->shell().remove(DesktopService::Shortcut, id);
+}
+auto Window::show_notification(Serial id, DesktopNotification notification) -> DesktopResult {
+    auto valid = detail::validate_notification(id, notification);
+    if (!valid)
+        return valid;
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    return impl_->shell().notify(id, rstd::move(notification));
+}
+auto Window::desktop_capabilities() const -> DesktopCapabilities {
+    return { .non_modal_chooser = true, .choose_application = true, .notification_actions = true, .notification_removal = true, .shortcut_configuration = true, .screenshot = true, .interactive_screenshot = true, .print_pdf = true, .print_pdf_file = true, .account = true, .camera = true, .microphone = true, .speakers = true, .location = true, .screen_cast = true, .web_launcher = true, .inhibit_flags = DesktopInhibit::All, .async_tray = true, .async_shortcut = true, .async_notification = true, .async_notification_removal = true, .notifications = true };
+}
+auto Window::submit_desktop(Serial request, DesktopAction action) -> DesktopResult {
+    return impl_->request_portal({ request, {}, {}, {}, Some(rstd::move(action)) });
+}
+auto Window::remove_notification(Serial id) -> DesktopResult {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    if (!id)
+        return Err(DesktopPortalError::InvalidArgument);
+    return impl_->shell().remove_notification(id);
+}
+auto Window::configure_global_shortcut(Serial id) -> DesktopResult {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    if (!id)
+        return Err(DesktopPortalError::InvalidArgument);
+    auto parent = shortcut_parent();
+    if (!parent)
+        return Err(parent.unwrap_err());
+    return impl_->shell().configure_shortcut(id, rstd::move(*parent));
+}
 auto Window::watch_desktop_appearance() -> Result<empty, DesktopPortalError> {
     if (!impl_->wake)
         return Err(DesktopPortalError::Unavailable);
@@ -375,6 +501,11 @@ auto Window::request_reveal_item(Serial request, rstd::path::PathBuf path) -> Re
     return impl_->request_portal({ request, {}, {}, Some(detail::OpenPath { detail::DesktopPathAction::Reveal, rstd::move(path) }) });
 }
 auto Window::cancel_desktop_request(Serial request) -> bool {
+    if ((impl_->wayland && (*impl_->wayland)->cancel_native_menu(request)) ||
+        (impl_->x11 && (*impl_->x11)->cancel_native_menu(request))) {
+        (void)(*impl_->wake)->request(detail::WindowWake::Application);
+        return true;
+    }
     for (usize i {}; i < impl_->pending_portal.len(); ++i)
         if (impl_->pending_portal[i].id == request) {
             auto pending = impl_->pending_portal.remove(i);
@@ -625,6 +756,50 @@ auto Window::set_mode(WindowMode mode) -> Result<empty, WindowModeError> {
     }
     return Err(WindowModeError::Unavailable);
 }
+auto Window::wait_any(slice<WindowWait> windows, Index timeout) -> Result<empty, gpu::Error> {
+    if (!detail::validate_window_wait(windows))
+        return Err(gpu::Error { gpu::Stage::State });
+    Vec<ffi::pollfd> fds;
+    Vec<detail::WaylandWindow *> prepared;
+    struct Cancel {
+        Vec<detail::WaylandWindow *> &prepared;
+        ~Cancel() {
+            for (auto *native : prepared)
+                native->cancel_wait_group();
+        }
+    } guard { prepared };
+    for (usize i; i < windows.len(); ++i) {
+        const auto &item = windows[i];
+        if (!item.window->impl_->wake)
+            return Err(gpu::Error { gpu::Stage::State });
+        auto &impl = *item.window->impl_;
+        fds.push({ (*impl.wake)->fd, ffi::POLLIN, 0 });
+        if (!impl.desktop_events.is_empty())
+            timeout = 0;
+        if (item.session) {
+            auto tasks = item.session->local_wait();
+            if (tasks.immediate)
+                timeout = 0;
+            if (tasks.wait_fd)
+                fds.push({ tasks.wait_fd->as_raw_fd(), ffi::POLLIN, 0 });
+        }
+        if (impl.wayland) {
+            auto &native = **impl.wayland;
+            if (!native.prepare_wait_group(fds, timeout))
+                timeout = 0;
+            else
+                prepared.push(&native);
+        } else if (impl.x11) {
+            (*impl.x11)->prepare_wait_group(fds, timeout);
+        } else if (impl.embedded) {
+            if (auto link = (*impl.embedded)->link())
+                fds.push({ (*link)->fd(), ffi::POLLIN, 0 });
+        }
+    }
+    if (timeout && ffi::poll(fds.as_mut_slice().as_raw_ptr(), fds.len().to_primitive(), int(rstd::min(timeout, Index(2147483647)))) < 0 && ffi::error_number() != ffi::EINTR)
+        return Err(gpu::Error { gpu::Stage::Surface });
+    return Ok(empty {});
+}
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     return wait(milliseconds, None());
 }
@@ -649,7 +824,7 @@ auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) 
         if (result.is_err())
             return Err(result.unwrap_err());
     } else if (impl_->embedded.is_some()) {
-        auto result = (*impl_->embedded)->wait_for_events(timeout, wake->fd, redraw);
+        auto result = (*impl_->embedded)->wait_for_events(timeout, wake->fd, redraw, runtime_fd);
         if (result.is_err())
             return Err(result.unwrap_err());
     } else {
@@ -665,7 +840,7 @@ auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) 
         if (native->failed())
             return Err(gpu::Error { gpu::Stage::Surface });
         revision = native->revision();
-        close_requested = native->close_requested();
+        close_requested = native->take_close_request();
         input = native->take_input();
         dropped = native->take_dropped_input();
     } else if (impl_->embedded.is_some()) {
@@ -677,7 +852,7 @@ auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) 
     } else {
         auto &native = *impl_->x11;
         revision = native->revision();
-        close_requested = native->close_requested();
+        close_requested = native->take_close_request();
         input = native->take_input();
         dropped = native->take_dropped_input();
     }
@@ -691,7 +866,7 @@ auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) 
     const auto surface = impl_->wayland    ? (*impl_->wayland)->surface_info()
                          : impl_->embedded ? (*impl_->embedded)->surface_info()
                                            : (*impl_->x11)->surface_info();
-    return Ok(WindowEvents {
+    return deliver_desktop(WindowEvents {
         rstd::move(input),
         surface,
         redraw,
@@ -701,7 +876,8 @@ auto Window::wait(Index milliseconds, Option<rstd::os::fd::BorrowedFd> runtime) 
         suspended(),
         impl_->wayland.is_some() ? (*impl_->wayland)->frame_opportunity() : None<Serial>(),
         reason == detail::WindowWake::Renderer,
-        impl_->take_desktop_events() });
+        impl_->take_desktop_events(),
+        reason >= detail::WindowWake::Application });
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (impl_->selected == WindowBackend::Automatic)

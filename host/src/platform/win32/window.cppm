@@ -38,9 +38,16 @@ class Win32Window {
         bool ready {}, opened {}, redraw {}, close_requested {}, minimized {}, tracing {}, fullscreen {},
             maximized {}, active { true };
     };
+    using DesktopResult = Result<empty, DesktopPortalError>;
+    using DesktopOperation = dyn<rstd::FnMut<DesktopResult(Win32Desktop &)>>;
+    struct DesktopCall {
+        mut_ref<DesktopOperation> operation;
+        DesktopResult result { Err(DesktopPortalError::Failed) };
+    };
     struct Command {
         enum class Kind {
             Synchronize,
+            Desktop,
             Deactivate,
             Resize,
             MinimumSize,
@@ -55,6 +62,7 @@ class Win32Window {
         int x {}, y {};
         bool enabled {}, succeeded {};
         Option<TextInputState> *text {};
+        DesktopCall *desktop {};
         NativeTextInputResult text_result { NativeTextInputResult::Failed };
     };
     static void text_event(void *sink, InputEvent event);
@@ -88,10 +96,6 @@ class Win32Window {
     void mouse_leave();
     static auto modifiers() -> Modifiers;
     static auto key(ffi::WPARAM value) -> Key;
-    static auto point(ffi::POINT cursor, rstd::uint32_t dpi) -> Point {
-        auto scale = Scalar(96) / Scalar(dpi ? dpi : 96);
-        return { Scalar(cursor.x) * scale, Scalar(cursor.y) * scale };
-    }
     auto adjust_frame(ffi::RECT &bounds, rstd::uint32_t dpi) const -> bool;
     auto transparency_for_frame(const State &state) const -> WindowTransparency;
     auto full_client_area(const State &state) const -> bool;
@@ -126,7 +130,7 @@ class Win32Window {
     auto desktop() const -> const Win32Desktop & { return desktop_; }
     auto changed_signal() const -> const Win32Signal & { return changed_; }
     auto thread_handle() const -> ffi::HANDLE { return thread_; }
-    auto alive() const -> bool { return thread_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }
+    auto alive() const -> bool { return thread_ && state_.lock().unwrap()->opened && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }
     auto snapshot() const -> Win32Snapshot;
     auto view() const -> Win32Snapshot;
     void tracing(bool enabled) const {
@@ -134,7 +138,14 @@ class Win32Window {
         state->tracing = enabled;
     }
     auto execute(Command::Kind kind, int x = 0, int y = 0, bool enabled = false, Option<TextInputState> *text = nullptr,
-                 NativeTextInputResult *text_result = nullptr) const -> bool;
+                 NativeTextInputResult *text_result = nullptr, DesktopCall *desktop = nullptr) const -> bool;
+    template <class F>
+    auto run_desktop(F operation) const -> Result<empty, DesktopPortalError> {
+        DesktopCall call { DesktopOperation::from_ref(operation) };
+        if (!execute(Command::Kind::Desktop, 0, 0, false, nullptr, nullptr, &call))
+            return Err(DesktopPortalError::Failed);
+        return rstd::move(call.result);
+    }
     auto synchronize() const -> bool { return execute(Command::Kind::Synchronize); }
     auto deactivate() const -> bool { return execute(Command::Kind::Deactivate); }
     auto resize(int width, int height) const -> bool { return execute(Command::Kind::Resize, width, height); }

@@ -2,8 +2,10 @@ module vui.host:platform.wayland.window;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
+import :platform.wayland.popup;
 import :platform.wayland.resize_border;
 import :platform.linux.chrome;
+import :platform.linux.ffi;
 import :desktop;
 import :display;
 import :window;
@@ -25,6 +27,8 @@ enum class WaylandWindowError { State,
 class WaylandWindow {
     friend struct WaylandWindowTest;
     WaylandConnection connection_;
+    Option<Box<WaylandPopup>> popup_;
+    void clear_popup();
     ffi::wl_surface *surface_ {};
     ffi::wl_callback *frame_signal_ {};
     ffi::wl_callback *resize_frame_ {};
@@ -183,9 +187,23 @@ class WaylandWindow {
     void set_icon(WindowIcon icon, const gpu::Renderer *renderer = nullptr);
     auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto portal_parent() -> Result<Option<String>, DesktopPortalError>;
+    auto show_native_menu(Serial request, Point position, const NativeMenu &menu) -> DesktopResult;
+    auto menu_request_pending(Serial request) const -> bool { return popup_ && (*popup_)->request() == request; }
+    auto cancel_native_menu(Serial request) -> bool;
+    auto has_menu_events() const -> bool { return popup_ && (*popup_)->pending(); }
+    void take_menu_events(Vec<DesktopEvent> &out);
     auto roundtrip() -> Result<empty, WaylandWindowError>;
+    auto prepare_wait_group(Vec<ffi::pollfd> &fds, Index &timeout) -> bool;
+    void cancel_wait_group();
     auto wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
+    auto set_file_drop(bool enabled) -> bool {
+        if (enabled && !input().clipboard().supports_file_drop())
+            return false;
+        input().clipboard().set_file_drop(enabled);
+        return true;
+    }
+    void take_file_drops(Vec<DesktopEvent> &out) { input().clipboard().take_file_drops(out); }
     auto take_input() -> Vec<InputEvent>;
     auto take_dropped_input() -> Serial { return connection_.input().take_dropped_input(); }
     static auto surface_extension() -> const char *;
@@ -252,6 +270,7 @@ class WaylandWindow {
     auto surface() const -> ffi::wl_surface * { return surface_; }
     auto configured() const -> bool { return configured_; }
     auto close_requested() const -> bool { return close_requested_; }
+    auto take_close_request() -> bool { return rstd::exchange(close_requested_, false); }
     auto width() const -> rstd::uint32_t { return width_; }
     auto height() const -> rstd::uint32_t { return height_; }
     auto scale() const -> Scalar { return Scalar(scale_numerator_) / 120; }

@@ -13,6 +13,7 @@ export import :runner;
 export import :android_application;
 #else
 export import :window;
+export import :desktop_services;
 export import :application;
 export import :embed_protocol;
 #endif

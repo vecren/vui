@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.vecren.vui.gallery</string>
+    <key>CFBundleName</key>
+    <string>Vui Gallery</string>
+    <key>CFBundleExecutable</key>
+    <string>vui-gallery</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Gallery demonstrates camera authorization when you select Camera. It does not record video.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Gallery demonstrates microphone authorization when you select Microphone. It does not record audio.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Gallery displays your coordinates in the Access tab while the location example is active.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Gallery displays your coordinates in the Access tab while the location example is active.</string>
+</dict>
+</plist>

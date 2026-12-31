@@ -1,12 +1,27 @@
 module vui.host;
 import :desktop;
 import :platform.linux.portal_client;
+import :platform.linux.portal_task;
 import :platform.linux.portal_protocol;
 import dbusto;
 import rstd;
 import vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+
+namespace vui::host {
+auto desktop_sandbox() -> DesktopSandbox {
+    if (rstd::env::var_os("FLATPAK_ID"_str))
+        return DesktopSandbox::Flatpak;
+    if (rstd::env::var_os("SNAP"_str))
+        return DesktopSandbox::Snap;
+    const auto path = rstd::path::PathBuf::from("/.flatpak-info"_str);
+    auto marker = rstd::fs::exists(path.as_path());
+    if (!marker)
+        return DesktopSandbox::Unknown;
+    return *marker ? DesktopSandbox::Flatpak : DesktopSandbox::NoneDetected;
+}
+}
 
 namespace vui::host::detail {
 namespace async = rstd::async;
@@ -40,7 +55,13 @@ struct PortalRequest {
     String sender = String::make();
     bool cancelled {};
 };
+struct Operation {
+    Arc<portal::Task> task;
+    String parent;
+    Option<PortalAction> action;
+};
 struct PortalCommands {
+    Vec<Operation> operations;
     bool closed {}, failed {};
     AppearanceWatch watch { AppearanceWatch::Off };
     Serial watch_generation {};
@@ -51,6 +72,18 @@ struct PortalCommands {
     Vec<PortalRequest> requests;
     Vec<String> close_paths;
     Vec<DesktopEvent> events;
+    auto contains(Serial id) const -> bool {
+        for (const auto &op : operations)
+            if (op.task->id == id)
+                return true;
+        for (const auto &request : requests)
+            if (request.id == id)
+                return true;
+        for (const auto &event : events)
+            if (event.request_id() == id)
+                return true;
+        return false;
+    }
 };
 
 auto request_error(const PortalRequest &request, DesktopPortalError error) -> DesktopEvent {
@@ -105,15 +138,8 @@ struct PortalClientState {
                 return Err(DesktopPortalError::Unavailable);
             if (!id)
                 return Err(DesktopPortalError::InvalidArgument);
-            if (locked->requests.len() + locked->events.len() >= max_requests)
+            if (locked->operations.len() + locked->requests.len() + locked->events.len() >= max_requests || locked->contains(id))
                 return Err(DesktopPortalError::Busy);
-            for (const auto &request : locked->requests)
-                if (request.id == id)
-                    return Err(DesktopPortalError::Busy);
-            for (const auto &event : locked->events)
-                if ((event.is_Files() && event.as_Files().request == id) ||
-                    (event.is_Uri() && event.as_Uri().request == id))
-                    return Err(DesktopPortalError::Busy);
             locked->requests.push({ id, kind, rstd::move(token), Some(rstd::move(call)) });
         }
         (void)changed.notifier().notify();
@@ -134,6 +160,10 @@ struct PortalClientState {
                     publish_appearance(*locked, Err(error));
                     report = true;
                 }
+            }
+            for (auto &op : locked->operations) {
+                op.action = None();
+                (void)op.task->finish(Err(error));
             }
             locked->requests.clear();
             locked->close_paths.clear();
@@ -217,14 +247,6 @@ auto open_target(const OpenPath &target) -> Result<rstd::os::fd::OwnedFd, Deskto
         (target.action == DesktopPathAction::File && !info->is_file()))
         return Err(DesktopPortalError::InvalidArgument);
     return Ok(rstd::move(*file).into_owned_fd());
-}
-
-auto outside_sandbox() -> bool {
-    if (rstd::env::var_os("FLATPAK_ID"_str) || rstd::env::var_os("SNAP"_str))
-        return false;
-    const auto path = rstd::path::PathBuf::from("/.flatpak-info"_str);
-    auto marker = rstd::fs::exists(path.as_path());
-    return marker && !*marker;
 }
 
 auto fallback(const Arc<PortalClientState> &state, ref<str> token, Option<dbusto::Connection> connection,
@@ -317,7 +339,7 @@ auto issue_request(Arc<PortalClientState> state, Option<dbusto::Connection> conn
     }
     if (error) {
         if ((*error == DesktopPortalError::Unsupported || *error == DesktopPortalError::Unavailable) &&
-            (call.local || !call.external.is_empty()) && outside_sandbox() && active(state, token.as_str())) {
+            (call.local || !call.external.is_empty()) && desktop_sandbox() == DesktopSandbox::NoneDetected && active(state, token.as_str())) {
             auto result = co_await fallback(state, token.as_str(), rstd::move(connection), rstd::move(call));
             finish_request(state, token.as_str(), rstd::move(result));
         } else
@@ -406,6 +428,8 @@ void dispatch_signal(const Arc<PortalClientState> &state, dbusto::Message messag
         auto locked = state->fields.lock().unwrap();
         if (locked->closed)
             return;
+        for (auto &op : locked->operations)
+            op.task->receive(message);
         if (auto scheme = portal::appearance_changed(message, locked->appearance ? *locked->appearance : DesktopAppearance {})) {
             if (locked->watch == AppearanceWatch::Reading && locked->early_appearance.len() < max_requests)
                 locked->early_appearance.push(rstd::move(message));
@@ -446,6 +470,15 @@ auto start_requests(const Arc<PortalClientState> &state, const dbusto::Connectio
         locked->watch = AppearanceWatch::Reading;
         (void)async::spawn(read_appearance(state.clone(), connection.clone(), ++locked->watch_generation));
     }
+    for (auto &op : locked->operations) {
+        if (!op.action)
+            continue;
+        auto action = op.action.take().unwrap();
+        if (op.task->inbox.lock().unwrap()->finished)
+            continue;
+        portal::Context ctx { rstd::move(op.parent), op.task->id, connection.clone(), op.task.clone() };
+        (void)async::spawn(portal::run(rstd::move(ctx), rstd::move(action)));
+    }
     const auto unique = connection.unique_name();
     bool awaiting_reply {};
     for (const auto &request : locked->requests)
@@ -476,6 +509,12 @@ auto subscribe(const dbusto::Connection &connection) -> async::coro<dbusto::Resu
     auto responses = co_await connection.add_match(portal::response_match());
     if (responses.is_err())
         co_return responses;
+    auto sessions = co_await connection.add_match("type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Session',member='Closed'"_str);
+    if (!sessions)
+        co_return sessions;
+    auto locations = co_await connection.add_match("type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Location',member='LocationUpdated'"_str);
+    if (!locations)
+        co_return locations;
     co_return co_await connection.add_match(portal::owner_change_match());
 }
 
@@ -526,10 +565,23 @@ auto run_connection(Arc<PortalClientState> state, dbusto::Connected bus) -> asyn
         auto locked = state->fields.lock().unwrap();
         closing = locked->closed;
     }
-    if (closing)
+    if (closing) {
+        Vec<dbusto::Message> messages;
+        {
+            auto locked = state->fields.lock().unwrap();
+            for (auto &op : locked->operations) {
+                (void)op.task->finish(Err(DesktopPortalError::Cancelled));
+                for (auto &msg : op.task->close_messages())
+                    messages.push(rstd::move(msg));
+            }
+        }
+        for (auto &message : messages) {
+            message.flags = u8(1);
+            (void)co_await connection.send(rstd::move(message));
+        }
         (void)co_await async::timeout(async::into_future(close_requests(connection.clone(), take_shutdown_paths(state))),
                                       rstd::time::Duration::from_millis(u64(200)));
-    else
+    } else
         state->disconnected(error);
     (void)co_await connection.close();
     (void)co_await rstd::move(driver);
@@ -547,6 +599,11 @@ void start_without_bus(const Arc<PortalClientState> &state) {
             publish_appearance(*locked, Err(DesktopPortalError::Unavailable));
             report = true;
         }
+        for (auto &op : locked->operations)
+            if (op.action) {
+                op.action = None();
+                (void)op.task->finish(Err(DesktopPortalError::Unavailable));
+            }
         for (auto &request : locked->requests)
             if (request.call)
                 (void)async::spawn(issue_request(state.clone(), None(), request.token.clone(), request.call.take().unwrap()));
@@ -563,6 +620,8 @@ auto portal_worker(Arc<PortalClientState> state) -> async::coro<empty> {
             if (locked->closed)
                 break;
             have_work = locked->watch == AppearanceWatch::Requested;
+            for (const auto &op : locked->operations)
+                have_work |= op.action.is_some();
             for (const auto &request : locked->requests)
                 have_work |= request.call.is_some();
         }
@@ -654,10 +713,34 @@ auto LinuxPortal::open_path(Serial id, String parent, OpenPath target) -> Result
     return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(), { {}, version, Some(rstd::move(target)), rstd::move(parent) });
 }
 
+auto LinuxPortal::submit(Serial id, String parent, PortalAction action) -> DesktopResult {
+    auto seed = secure_token();
+    if (!seed)
+        return Err(seed.unwrap_err());
+    {
+        auto locked = state_->fields.lock().unwrap();
+        if (locked->closed || locked->failed)
+            return Err(DesktopPortalError::Unavailable);
+        if (!id)
+            return Err(DesktopPortalError::InvalidArgument);
+        if (locked->operations.len() + locked->requests.len() + locked->events.len() >= max_requests || locked->contains(id))
+            return Err(DesktopPortalError::Busy);
+        auto task = Arc<portal::Task>::make(id, state_->wake, rstd::move(*seed), action.is_ScreenCast() || action.is_Location());
+        locked->operations.push({ rstd::move(task), rstd::move(parent), Some(rstd::move(action)) });
+    }
+    (void)state_->changed.notifier().notify();
+    return Ok(empty {});
+}
+auto LinuxPortal::contains(Serial id) const -> bool {
+    return state_->fields.lock().unwrap()->contains(id);
+}
 auto LinuxPortal::cancel(Serial id) -> bool {
     bool cancelled {};
     {
         auto locked = state_->fields.lock().unwrap();
+        for (auto &op : locked->operations)
+            if (op.task->id == id)
+                return op.task->finish(Err(DesktopPortalError::Cancelled));
         for (auto &request : locked->requests)
             if (request.id == id && !request.cancelled) {
                 request.cancelled = true;
@@ -675,6 +758,10 @@ auto LinuxPortal::cancel(Serial id) -> bool {
 
 auto LinuxPortal::take_events() -> Vec<DesktopEvent> {
     auto locked = state_->fields.lock().unwrap();
-    return rstd::exchange(locked->events, Vec<DesktopEvent>::make());
+    auto events = rstd::exchange(locked->events, Vec<DesktopEvent>::make());
+    locked->operations.retain([&](const Operation &op) {
+        return !op.task->take(events);
+    });
+    return events;
 }
 } // namespace vui::host::detail

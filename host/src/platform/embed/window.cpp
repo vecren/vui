@@ -189,15 +189,15 @@ void EmbeddedWindow::receive(const void *data, usize size) {
     }
 }
 
-auto EmbeddedWindow::wait_for_events(Index milliseconds, int wake_fd, bool redraw) -> Result<empty, gpu::Error> {
+auto EmbeddedWindow::wait_for_events(Index milliseconds, int wake_fd, bool redraw, int runtime_fd) -> Result<empty, gpu::Error> {
     if (!link_)
         return Err(gpu::Error { gpu::Stage::State });
     const int socket = (*link_)->fd();
-    ffi::pollfd descriptors[2] { { socket, ffi::POLLIN, 0 }, { wake_fd, ffi::POLLIN, 0 } };
+    ffi::pollfd descriptors[3] { { socket, ffi::POLLIN, 0 }, { wake_fd, ffi::POLLIN, 0 }, { runtime_fd, ffi::POLLIN, 0 } };
     const int timeout = redraw ? 0 : int(rstd::cmp::min(milliseconds, Index(2147483647)));
     int ready;
     do {
-        ready = ffi::poll(descriptors, 2, timeout);
+        ready = ffi::poll(descriptors, 3, timeout);
     } while (ready < 0 && ffi::error_number() == ffi::EINTR);
     if (ready < 0)
         return Err(gpu::Error { gpu::Stage::Surface });

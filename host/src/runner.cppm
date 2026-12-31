@@ -18,6 +18,7 @@ struct HostEvents {
     // Renderer progress alone does not require a UI update.
     bool renderer_wake {};
     Vec<DesktopEvent> desktop;
+    bool application_wake {};
 };
 struct HostDriver {
     template <class Self, class Delegate = void>
@@ -150,6 +151,7 @@ class SessionRunner {
     RunStats stats_;
     detail::Observation observation_;
     friend class Application;
+    friend class WindowGroup;
     friend class AndroidApplication;
     void end_observation(const RunError *error) { observation_.end(error); }
     auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
@@ -213,6 +215,12 @@ class SessionRunner {
     template <class Clock, class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Hooks, RunHooks>
     auto pump_with_clock(const HostEvents &events, Clock clock, Hooks &hooks, Wake &&wake = {}) -> Result<bool, RunError> {
+        return pump_turn(events, clock, hooks, wake, true);
+    }
+
+  private:
+    template <class Clock, class Hooks, class Wake>
+    auto pump_turn(const HostEvents &events, Clock &clock, Hooks &hooks, Wake &&wake, bool wake_on_idle) -> Result<bool, RunError> {
         if (running_ || finished_)
             return Err(RunError { RunStage::State });
         running_ = true;
@@ -284,7 +292,7 @@ class SessionRunner {
             bool advance = !advanced_surface_ || *advanced_surface_ != events.surface || redraw ||
                            !events.input.is_empty() || !events.desktop.is_empty() || events.dropped_input || close_requested ||
                            minimized_ != events.minimized || suspended_ != events.suspended;
-            if (advance || !events.renderer_wake || tasks->ran) {
+            if (advance || events.application_wake || (wake_on_idle && !events.renderer_wake) || tasks->ran) {
                 ++stats_.application_wakes;
                 auto notified = wake(events);
                 if (notified.is_err())
@@ -356,6 +364,32 @@ class SessionRunner {
         finished_ = stopped;
         return Ok(!stopped);
     }
+
+    template <class Driver, class BeforeErrorClose>
+    void abort(Driver &driver, RunError &error, BeforeErrorClose &&before_error_close) {
+        decltype(auto) platform = rstd::as<HostDriver>(driver);
+        // A faulted worker can fail the pump before the frame queue is dispatched.
+        if (error.stage == RunStage::Frame && !error.failed_frame)
+            for (const auto &event : frames_.poll_events())
+                if (event.type == FrameEventType::Failed) {
+                    error.failed_frame = Some(RunError::FrameFailure(event));
+                    break;
+                }
+        before_error_close(static_cast<const RunError &>(error));
+        end_observation(&error);
+        (void)session_.close();
+        frames_.close();
+        while (!frames_.status().closed) {
+            (void)frames_.pump_with_clock([&] {
+                return platform.timing();
+            });
+            (void)frames_.poll_events();
+            (void)platform.wait(1);
+        }
+        finished_ = true;
+    }
+
+  public:
     template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake, class BeforeErrorClose = detail::IgnoreRunError>
         requires rstd::Impled<Driver, HostDriver> && rstd::Impled<Hooks, RunHooks>
     auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {})
@@ -384,25 +418,7 @@ class SessionRunner {
                                           wake);
             if (result.is_err()) {
                 auto error = result.unwrap_err();
-                // A faulted worker can fail the pump before the frame queue is dispatched.
-                if (error.stage == RunStage::Frame && !error.failed_frame)
-                    for (const auto &event : frames_.poll_events())
-                        if (event.type == FrameEventType::Failed) {
-                            error.failed_frame = Some(RunError::FrameFailure(event));
-                            break;
-                        }
-                before_error_close(static_cast<const RunError &>(error));
-                end_observation(&error);
-                (void)session_.close();
-                frames_.close();
-                while (!frames_.status().closed) {
-                    (void)frames_.pump_with_clock([&] {
-                        return platform.timing();
-                    });
-                    (void)frames_.poll_events();
-                    (void)platform.wait(1);
-                }
-                finished_ = true;
+                abort(driver, error, before_error_close);
                 return fail(rstd::move(error));
             }
             if (!result.unwrap()) {

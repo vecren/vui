@@ -9,30 +9,33 @@ import rstd;
 namespace examples::gallery::detail {
 namespace {
 constexpr Scalar max_power = 100;
-constexpr Scalar column_gap = 12;
-constexpr Scalar field_inset = 10;
-constexpr ref<str> qualities[]{"Performance"_str, "Balanced"_str, "Detail"_str};
-constexpr ref<str> difficulties[]{"Easy"_str, "Normal"_str, "Hard"_str};
 
+constexpr Scalar field_inset = 10;
+constexpr ref<str> qualities[] { "Performance"_str, "Balanced"_str, "Detail"_str };
+constexpr ref<str> difficulties[] { "Easy"_str, "Normal"_str, "Hard"_str };
+
+} // namespace
 struct ControlSettings {
-    Scalar power{60};
-    unsigned quality{1}, difficulty{1};
-    bool effects{true}, grid{true};
+    Scalar power { 60 };
+    unsigned quality { 1 }, difficulty { 1 };
+    bool effects { true }, grid { true };
 
     friend auto operator==(ControlSettings, ControlSettings) -> bool = default;
 };
 
+namespace {
 struct MeterPaint {
     using Node = MeterPaint;
     Scalar fraction;
+    bool output {};
 
-    auto eq(const MeterPaint &other) const noexcept -> bool { return fraction == other.fraction; }
+    auto eq(const MeterPaint &other) const noexcept -> bool { return fraction == other.fraction && output == other.output; }
     auto ne(const MeterPaint &other) const noexcept -> bool { return !eq(other); }
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
 
     auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
-        node.fraction = fraction;
+        node = *this;
         return Ok(empty {});
     }
 
@@ -41,36 +44,43 @@ struct MeterPaint {
         auto &canvas = paint.canvas();
         const auto size = paint.size();
         if (size.width <= 0 || size.height <= 0)
-            return Ok(empty{});
-        const auto height = rstd::min(size.height, Scalar(6));
-        const auto y = (size.height - height) / 2;
-        canvas.fill(Shape::capsule({0, y, size.width, height}), white(.11f));
-        if (fraction > 0)
-            canvas.fill(Shape::capsule({0, y, size.width * fraction, height}), white(.48f));
-        return Ok(empty{});
+            return Ok(empty {});
+        if (output) {
+            const auto step = size.width / 50;
+            for (unsigned i = 0; i < 50; ++i)
+                canvas.fill(Shape::rounded_rect({ i * step, 0, step * .72, size.height }, 1), i < fraction * 50 ? accent : track_surface);
+        } else {
+            const auto y = size.height / 2;
+            canvas.fill(Shape::capsule({ 0, y - 2, size.width, 4 }), track_surface);
+            if (fraction > 0)
+                canvas.fill(Shape::capsule({ 0, y - 2, size.width * fraction, 4 }), accent);
+            if (size.height >= 16)
+                canvas.fill(Shape::circle({ 8 + (size.width - 16) * fraction, y }, 8), accent);
+        }
+        return Ok(empty {});
     }
 };
 
-auto meter_track(Scalar fraction) -> cx::Element {
+auto meter_track(Scalar fraction, bool output = false, Scalar height = 12) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
         .hit_test_visible(false)
-        .modifier(cx::Modifier {}.width(cx::Fill).height(12))
-        .behavior(MeterPaint { fraction });
+        .modifier(cx::Modifier {}.width(cx::Fill).height(height))
+        .behavior(MeterPaint { fraction, output });
 }
 
 auto value_heading(ref<str> name, Scalar value) -> cx::Element {
-    auto number = rstd::format("{}%", unsigned(value));
+    auto number = name == "Power"_str ? rstd::format("{} %", unsigned(value)) : rstd::format("{} / 100", unsigned(value));
     return cx::stack(
         { .modifier = cx::Modifier {}.width(cx::Fill).height(22), .align = { .y = cx::Align::Center }, .hit_self = false },
         {
-            label(name, 14, foreground, true),
-            cx::stack_item({ .align = { .x = cx::Align::End } }, cx::text(number.as_str()).format(text_format(14, false, true)).color(muted).style(label_style().build())),
+            label(name),
+            cx::stack_item({ .align = { .x = cx::Align::End } }, cx::text(number.as_str()).format(text_format(14, false, true)).color(name == "Power"_str ? accent : muted).style(label_style().build())),
         });
 }
 
 auto power_input(Scalar value, cx::State<ControlSettings> settings) -> cx::Element {
     auto thumb = cx::native(LayoutKind::Leaf)
-                     .style(NodeStyleBuilder {}.radius(8).background(foreground).build())
+                     .style(NodeStyleBuilder {}.radius(8).background(accent).build())
                      .hit_test_visible(false)
                      .modifier(cx::Modifier {}.size(16, 16));
     auto slider =
@@ -93,11 +103,8 @@ auto power_input(Scalar value, cx::State<ControlSettings> settings) -> cx::Eleme
 }
 
 auto output_meter(Scalar value) -> cx::Element {
-    auto body = cx::Column { value_heading("Output"_str, value), meter_track(value / max_power) }.hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill));
-    return cx::with_semantics(rstd::move(body), {.role = SemanticsRole::ProgressBar,
-                                                 .label = String::make("Output"_str),
-                                                 .merge_descendants = true,
-                                                 .progress = Some(SemanticsProgress{0, max_power, Some(value)})});
+    auto body = cx::column({ .gap = 8 }, { value_heading("Output"_str, value), meter_track(value / max_power, true, 17) }).hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill));
+    return cx::with_semantics(rstd::move(body), { .role = SemanticsRole::ProgressBar, .label = String::make("Output"_str), .merge_descendants = true, .progress = Some(SemanticsProgress { 0, max_power, Some(value) }) });
 }
 
 struct PreviewPaint {
@@ -120,32 +127,31 @@ struct PreviewPaint {
         auto &canvas = paint.canvas();
         const auto size = paint.size();
         if (size.width <= 0 || size.height <= 0)
-            return Ok(empty{});
-        const auto bounds = Shape::rounded_rect({0, 0, size.width, size.height}, 8);
+            return Ok(empty {});
+        const auto bounds = Shape::rounded_rect({ 0, 0, size.width, size.height }, 8);
         canvas.fill(bounds, field_surface);
         canvas.save();
         canvas.clip(bounds);
         if (settings.grid) {
-            constexpr Scalar spacing = 14;
+            constexpr Scalar spacing = 20;
             for (Scalar x = spacing; x < size.width; x += spacing)
-                canvas.rect({x, 0, 1, size.height}, white(.045f));
+                canvas.rect({ x, 0, 1, size.height }, white(.012f));
             for (Scalar y = spacing; y < size.height; y += spacing)
-                canvas.rect({0, y, size.width, 1}, white(.045f));
+                canvas.rect({ 0, y, size.width, 1 }, white(.012f));
         }
-        const Point center{size.width / 2, size.height / 2};
+        const Point center { size.width / 2, size.height / 2 };
         const auto radius = rstd::min(size.width, size.height) * (.13 + .19 * settings.power / max_power);
-        const auto ink = Color::from_srgba8(165, 179, 203).unwrap();
         if (settings.effects) {
-            for (unsigned i{}; i <= settings.quality; ++i) {
-                const auto spread = radius + 5 * (i + 1);
-                canvas.fill(Shape::circle(center, spread), ink.modulate(white(.08f)));
+            for (unsigned i {}; i <= settings.quality; ++i) {
+                const auto spread = radius + 7 * (i + 1);
+                canvas.fill(Shape::circle(center, spread), accent.modulate(white(.08f)));
             }
         }
-        canvas.fill(Shape::circle(center, radius), ink.modulate(white(.40f)));
-        canvas.border(Shape::circle(center, radius), 1, ink.modulate(white(.78f)));
+        canvas.fill(Shape::circle(center, radius), accent.modulate(white(.68f)));
+        canvas.border(Shape::circle(center, radius), 1, accent.modulate(white(.78f)));
         canvas.restore();
         canvas.border(bounds, 1, white(.025f));
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -170,13 +176,13 @@ struct FieldChromeNode {
         auto &paint = modifier.paint();
         auto &canvas = paint.canvas();
         const auto size = paint.size();
-        const auto outline = Shape::rounded_rect({0, 0, size.width, size.height}, radius);
+        const auto outline = Shape::rounded_rect({ 0, 0, size.width, size.height }, radius);
         canvas.fill(outline, field_surface);
         auto drawn = modifier.draw_content();
         if (drawn.is_err())
             return drawn;
-        canvas.border(outline, 1, focused ? white(.68f) : white(.045f));
-        return Ok(empty{});
+        canvas.border(outline, 1, focused ? accent : edge);
+        return Ok(empty {});
     }
 };
 } // namespace
@@ -206,14 +212,14 @@ namespace {
 
 auto text_input(const TextEdit &edit) -> cx::Element {
     TextFieldStyle appearance;
-    appearance.format = text_format(16);
+    appearance.format = text_format(14);
     appearance.text = foreground;
     appearance.placeholder = muted;
-    appearance.caret = foreground;
+    appearance.caret = accent;
     appearance.composition = muted;
     appearance.selection = white(.22f);
     return cx::basic_text_field(edit, { .appearance = appearance, .placeholder = String::make("Enter a name"_str), .semantic_label = String::make("Text input"_str) })
-        .modifier(cx::Modifier {}.width(cx::Fill).height(44).then(cx::Modifier {}.then(FieldChrome { 7 }).padding(field_inset)));
+        .modifier(cx::Modifier {}.width(cx::Fill).height(40).then(cx::Modifier {}.then(FieldChrome { 8 }).padding(field_inset)));
 }
 
 struct CaptureDemoState {
@@ -348,15 +354,10 @@ struct CaptureShortcuts {
 };
 
 auto action_button(ref<str> name, bool primary, auto action, bool enabled = true,
-                   ButtonOptions options = {.focus_on_press = false}) -> cx::Element {
-    return finished_button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary), primary && enabled, options)
+                   ButtonOptions options = { .focus_on_press = false }) -> cx::Element {
+    return finished_button(button_label(name, enabled ? (primary ? on_accent : foreground) : muted), rstd::move(action), primary && enabled ? primary_style() : button_style(), primary && enabled, options)
         .style(NodeStyleBuilder {}.enabled(enabled).build())
-        .modifier(cx::Modifier {}.height(44).then(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) }))));
-}
-
-auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::Element {
-    items.insert(usize(), label(name, 18, foreground, true));
-    return glass(LayoutKind::Column, rstd::move(items), {}, { .gap = 10 }).style(NodeStyleBuilder {}.radius(panel_radius).build()).modifier(cx::Modifier {}.width(width).padding(panel_padding));
+        .modifier(cx::Modifier {}.height(36).then(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) }))));
 }
 
 struct OrderLayoutProbe {
@@ -370,7 +371,9 @@ struct OrderLayoutProbe {
             });
             if (binding.is_err())
                 return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(binding.unwrap_err())));
-            return Ok(cx::EffectLease([binding = binding.unwrap()]() mutable { binding.disconnect(); }));
+            return Ok(cx::EffectLease([binding = binding.unwrap()]() mutable {
+                binding.disconnect();
+            }));
         }
     };
 
@@ -386,22 +389,25 @@ auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first)
     const auto count = clicks.get();
     const auto caption = rstd::format("{} {} · {} px", count, count == 1 ? "click"_str : "clicks"_str, Index(height.get()));
     const auto fill_and_click = cx::Modifier {}
-        .background(white(.16f))
-        .then(OrderLayoutProbe { height })
-        .then(cx::semantics({ .role = Some(SemanticsRole::Button), .label = Some(String::make(name)) }))
-        .then(cx::clickable([clicks] {
-            clicks.update([](unsigned count) { return count + 1; }).unwrap();
-        }));
+                                    .background(control_surface, 6)
+                                    .then(OrderLayoutProbe { height })
+                                    .then(cx::semantics({ .role = Some(SemanticsRole::Button), .label = Some(String::make(name)) }))
+                                    .then(cx::clickable([clicks] {
+                                        clicks.update([](unsigned count) {
+                                                  return count + 1;
+                                              })
+                                            .unwrap();
+                                    }));
     const auto padding = cx::Modifier {}.padding(Insets { 16, 12, 16, 12 });
     const auto chain = frame.then(padding_first ? padding.then(fill_and_click) : fill_and_click.then(padding));
-    auto target = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { button_label(caption.as_str()) })
+    auto target = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { label(caption.as_str(), 12, foreground, true) })
                       .hit_self(false)
                       .modifier(cx::Modifier {}.width(cx::Fill).height(64).then(chain));
     return cx::column(
-               { .gap = 5 },
+               { .gap = 5, .align = cx::Align::Center },
                {
-                   label(name, 12, muted),
                    rstd::move(target),
+                   label(name, 12, muted),
                })
         .hit_self(false);
 }
@@ -409,15 +415,11 @@ auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first)
 [[vui::compose]]
 auto modifier_order_panel(Scalar width) -> cx::Element {
     const auto frame = cx::Modifier {}.clip(10).background(field_surface);
-    return settings_panel("Modifier order"_str,
-                          cx::elements({ cx::row(
-                                             { .gap = 10 },
-                                             {
-                                                 cx::row_item({ .weight = 1 }, order_preview("Fill + click first"_str, frame, false)),
-                                                 cx::row_item({ .weight = 1 }, order_preview("Padding first"_str, frame, true)),
-                                             })
-                                             .hit_self(false) }),
-                          width);
+    auto items = cx::elements({ order_preview("Fill + click first"_str, frame, false), order_preview("Padding first"_str, frame, true) });
+    auto pair = width >= 300 ? cx::row({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = panel_gap },
+                                       { cx::row_item({ .weight = 1 }, items[usize(0)]), cx::row_item({ .weight = 1 }, items[usize(1)]) })
+                             : cx::column({ .gap = 12 }, rstd::move(items));
+    return panel_column(cx::elements({ cx::row({ .modifier = cx::Modifier {}.height(36), .align = cx::Align::Center }, { label("Modifier order"_str, 17, foreground, true) }), rstd::move(pair) }), 16, 180);
 }
 
 const cx::CompositionLocal<Color> local_chip_color { control_surface };
@@ -456,19 +458,20 @@ struct MountedColor {
 struct ChipLayout {
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         const auto width = limits.max_width.unwrap_or(rstd::cmp::max(limits.min_width, Scalar(224)));
-        auto height = limits.min_height;
+        Scalar height {};
         for (usize i {}; i < context.child_count(); ++i) {
             const auto inset = context.child_parent_data(i, chip_inset);
             const auto available = rstd::cmp::max(Scalar(0), width / 2 - (inset ? *inset : 0));
             auto size = context.measure_child(i, { Some(Scalar(available)), limits.max_height });
             if (size.is_err())
                 return Err(size.unwrap_err());
-            height = rstd::cmp::max(height, size->height);
+            height += size->height + 4;
         }
-        return Ok(Size { width, height });
+        return Ok(Size { width, rstd::min(limits.max_height.unwrap_or(height), rstd::cmp::max(height, limits.min_height)) });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        Scalar y {};
         for (usize i {}; i < context.child_count(); ++i) {
             auto child = context.desired_child(i);
             if (child.is_err())
@@ -477,9 +480,10 @@ struct ChipLayout {
             const auto at_end = context.child_parent_data(i, chip_at_end);
             const auto offset = inset ? *inset : 0;
             const auto x = at_end && *at_end ? size.width - child->width - offset : offset;
-            auto placed = context.arrange_child(i, { x, 0, child->width, child->height });
+            auto placed = context.arrange_child(i, { x, y, child->width, child->height });
             if (placed.is_err())
                 return placed;
+            y += child->height + 4;
         }
         return Ok(empty {});
     }
@@ -491,62 +495,76 @@ auto modifier_context_panel(Scalar width) -> cx::Element {
     const auto at_end = swapped.get();
     const auto shared = cx::Modifier {}.then(MountedColor {});
     auto chip = [&](ref<str> text, Color color, bool end, Scalar inset) {
-        auto body = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { button_label(text) })
+        auto body = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { button_label(text, on_accent) })
                         .hit_self(false)
                         .modifier(cx::Modifier {}.size(96, 34).then(shared.then(cx::parent_data(chip_at_end, end)).then(cx::parent_data(chip_inset, inset))));
         return cx::provide({ local_chip_color.provides(color) }, rstd::move(body));
     };
     auto pair = layout_part(ChipLayout {}, cx::elements({
-                                               chip("Cool"_str, { .04, .20, .28, 1 }, at_end, 4),
-                                               chip("Warm"_str, { .34, .12, .06, 1 }, !at_end, 8),
+                                               chip("Blue"_str, accent, at_end, 4),
+                                               chip("White"_str, foreground, !at_end, 8),
                                            }))
                     .hit_self(false)
                     .modifier(cx::Modifier {}.width(cx::Fill));
     auto swap = action_button("Swap positions"_str, false, [swapped, at_end] {
                     (void)swapped.set(!at_end);
                 }).modifier(cx::Modifier {}.width(128));
-    return settings_panel("Modifier context"_str, cx::elements({ rstd::move(pair), rstd::move(swap) }), width);
+    auto title = label("Modifier context"_str, 17, foreground, true);
+    auto head = width >= 332 ? split(rstd::move(title), rstd::move(swap)) : cx::column({ .gap = 8 }, { rstd::move(title), rstd::move(swap) });
+    return panel_column(cx::elements({ rstd::move(head), rstd::move(pair) }), 16, 180);
 }
 
 [[vui::compose]]
-auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
+auto input_panel(const TextEdit &edit, Scalar width, cx::Borrowed<state::Cell<bool>> dialog_open) -> cx::Element {
     auto state = cx::state(CaptureDemoState {});
     const auto view = state.get();
-    auto meter = meter_track(view.position);
-    auto drag = cx::stack({ .modifier = cx::Modifier {}.width(cx::Fill).height(38).background(view.dragging ? pressed_surface : control_surface, 6).padding(8), .align = { .y = cx::Align::Center } }, { rstd::move(meter) });
+    auto drag = cx::stack({ .modifier = cx::Modifier {}.width(cx::Fill).height(40).background(view.dragging ? pressed_surface : field_surface, 8).padding(10), .align = { .y = cx::Align::Center } }, { meter_track(view.position, false, 18) });
     if (view.capture)
         drag = rstd::move(drag).behavior(DragCapture { state });
-    const auto status = rstd::format("Observer {} ({})  ·  Drag {} ({})",
-                                     view.observe ? "on"_str : "off"_str,
-                                     view.observer_cancels,
-                                     view.capture ? "on"_str : "off"_str,
-                                     view.drag_cancels);
-    auto fields = cx::column(
-                      { .gap = 10 },
-                      {
-                          text_input(edit),
-                          label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted),
-                          label(status.as_str(), 12, muted),
-                          rstd::move(drag),
-                      })
-                      .hit_self(false)
-                      .modifier(cx::Modifier {}.width(cx::Fill))
-                      .behavior(CaptureShortcuts { state, view.observe });
-    return settings_panel("Text input"_str, cx::elements({ rstd::move(fields) }), width);
+    auto field = [](cx::Element content, ref<str> name, bool on, unsigned count, ref<str> key) {
+        auto status = rstd::format("{} · {}", on ? "On"_str : "Off"_str, count);
+        auto right = cx::row({ .gap = 8, .align = cx::Align::Center }, { label(status.as_str(), 12, muted), keycap(key) });
+        return cx::column({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = 10 }, { rstd::move(content), split(label(name, 13, muted), rstd::move(right), 24) });
+    };
+    auto left = field(text_input(edit), "Observer"_str, view.observe, view.observer_cancels, "Ctrl O"_str);
+    auto right = field(rstd::move(drag), "Drag capture"_str, view.capture, view.drag_cancels, "Ctrl D"_str);
+    auto fields = paired(width) ? cx::row({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = panel_gap + 2 * panel_padding },
+                                          { cx::row_item({ .weight = 1 }, rstd::move(left)), cx::row_item({ .weight = 1 }, rstd::move(right)) })
+                                : cx::column({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = 16 }, { rstd::move(left), rstd::move(right) });
+    auto title = label("Text input"_str, 17, foreground, true);
+    if (width < 366)
+        title = split(rstd::move(title), action_button("Open dialog"_str, true, [dialog_open] {
+                                             dialog_open->set(true).unwrap();
+                                         }).modifier(cx::Modifier {}.width(108)));
+    return panel_column(cx::elements({ rstd::move(title), rstd::move(fields).behavior(CaptureShortcuts { state, view.observe }) }));
 }
 } // namespace
 
+auto controls_actions(cx::State<ControlSettings> settings, cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit, Scalar width) -> cx::Element {
+    auto reset = action_button("Reset"_str, false, [settings, edit = edit.clone()]() mutable {
+                     settings.set(ControlSettings {}).unwrap();
+                     edit.set_text(""_str).unwrap();
+                 }).modifier(cx::Modifier {}.width(66));
+    if (width < 366)
+        return reset;
+    auto open = action_button("Open dialog"_str, true, [dialog_open] {
+                    dialog_open->set(true).unwrap();
+                },
+                              true,
+                              { .focus_on_press = true })
+                    .modifier(cx::Modifier {}.width(108));
+    return cx::row({ .gap = 10 }, { rstd::move(reset), rstd::move(open) });
+}
+
 [[vui::compose]]
-auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit, Scalar width) -> cx::Element {
-    const bool wide = width >= 540;
-    const auto left_width = wide ? (width - column_gap) * .55 : width;
-    const auto right_width = wide ? width - column_gap - left_width : width;
-    auto settings = cx::state(ControlSettings{});
+auto controls(cx::State<ControlSettings> settings, cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit, PageLayout page) -> cx::Element {
+    const auto width = page.width;
+    const auto span = panel_width(width);
     const auto view = settings.get();
 
     Vec<ChoiceItem> quality_choices;
-    for (unsigned i{}; i < 3; ++i) {
-        quality_choices.push({qualities[i], [settings, i] {
+    for (unsigned i {}; i < 3; ++i) {
+        quality_choices.push({ qualities[i], [settings, i] {
                                   settings
                                       .update([i](ControlSettings current) {
                                           current.quality = i;
@@ -554,75 +572,59 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
                                       })
                                       .unwrap();
                               },
-                              true, view.quality == i});
+                               true,
+                               view.quality == i });
     }
-    auto adjustments =
-        settings_panel("Adjustments"_str,
-                       cx::elements({divider(), power_input(view.power, settings), output_meter(view.power),
-                                     select_menu("Quality"_str, qualities[view.quality], rstd::move(quality_choices))}),
-                       left_width);
-    auto input = input_panel(edit, left_width);
+    auto quality = select_menu("Quality"_str, qualities[view.quality], rstd::move(quality_choices), true);
+    auto head = [](ref<str> name) {
+        return cx::row({ .modifier = cx::Modifier {}.height(26), .align = cx::Align::Center }, { label(name, 17, foreground, true) });
+    };
+    const Scalar preview_height = paired(width) && span < 400 ? 123 : 103;
+    auto adjustments = panel_column(cx::elements({ head("Adjustments"_str),
+                                                   cx::column({ .modifier = cx::Modifier {}.width(cx::Fill).height(preview_height + 36 + panel_gap), .arrangement = MainAxisArrangement::SpaceBetween },
+                                                              { power_input(view.power, settings), output_meter(view.power) }),
+                                                   divider(),
+                                                   split(label("Quality"_str), rstd::move(quality)) }));
+    auto input = input_panel(edit, width, dialog_open);
 
     auto effects = toggle_control("Effects"_str, view.effects, SemanticsRole::Switch, [settings] {
-                                      settings
-                                          .update([](ControlSettings current) {
-                                              current.effects = !current.effects;
-                                              return current;
-                                          })
-                                          .unwrap();
-                                  });
+        settings
+            .update([](ControlSettings current) {
+                current.effects = !current.effects;
+                return current;
+            })
+            .unwrap();
+    });
     auto grid = toggle_control("Show grid"_str, view.grid, SemanticsRole::Checkbox, [settings] {
-                                   settings
-                                       .update([](ControlSettings current) {
-                                           current.grid = !current.grid;
-                                           return current;
-                                       })
-                                       .unwrap();
-                               });
+        settings
+            .update([](ControlSettings current) {
+                current.grid = !current.grid;
+                return current;
+            })
+            .unwrap();
+    });
     Vec<cx::Element> modes;
-    for (unsigned i{}; i < 3; ++i) {
-        modes.push(toggle_control(difficulties[i], view.difficulty == i, SemanticsRole::RadioButton,
-                                  [settings, i] {
-                                      settings
-                                          .update([i](ControlSettings current) {
-                                              current.difficulty = i;
-                                              return current;
-                                          })
-                                          .unwrap();
-                                  })
-                       .key(cx::Key{i + 1}));
+    for (unsigned i {}; i < 3; ++i) {
+        modes.push(toggle_control(difficulties[i], view.difficulty == i, SemanticsRole::RadioButton, [settings, i] {
+                       settings
+                           .update([i](ControlSettings current) {
+                               current.difficulty = i;
+                               return current;
+                           })
+                           .unwrap();
+                   }).key(cx::Key { i + 1 }));
     }
 
-    auto preview =
-        cx::native(LayoutKind::Leaf)
-            .hit_test_visible(false)
-            .modifier(cx::Modifier {}.width(cx::Fill).height(64))
-            .behavior(PreviewPaint { view });
-    auto actions = cx::row(
-                       { .gap = 8 },
-                       {
-                           cx::row_item({ .weight = 1.6 }, action_button("Open dialog"_str, true, [dialog_open] {
-                                            dialog_open->set(true).unwrap();
-                                        },
-                                                                         true,
-                                                                         { .focus_on_press = true })),
-                           cx::row_item({ .weight = 1 }, action_button("Reset"_str, false, [settings, edit = edit.clone()]() mutable {
-                                            settings.set(ControlSettings {}).unwrap();
-                                            edit.set_text(""_str).unwrap();
-                                        })),
-                       })
-                       .hit_self(false)
-                       .modifier(cx::Modifier {}.width(cx::Fill));
-    auto selection = settings_panel(
-        "Selection"_str,
-        cx::elements(
-            { divider(), rstd::move(effects), rstd::move(grid), rstd::move(preview), label("Difficulty"_str, 14, muted, true), cx::column({ .gap = 2 }, rstd::move(modes)).modifier(cx::Modifier {}.width(cx::Fill)), divider(), rstd::move(actions) }),
-        right_width);
-
-    auto fields = cx::column({ .gap = column_gap }, { rstd::move(adjustments), modifier_order_panel(left_width), modifier_context_panel(left_width), rstd::move(input) });
-    auto items = cx::elements({rstd::move(fields), rstd::move(selection)});
-    auto columns = wide ? cx::row({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = column_gap, .hit_self = false }, rstd::move(items)) : cx::column({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = column_gap, .hit_self = false }, rstd::move(items));
-    return cx::scroll_view(rstd::move(columns), touch_scroll()).modifier(fill_size());
+    auto preview = cx::native(LayoutKind::Leaf).hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill).height(preview_height)).behavior(PreviewPaint { view });
+    auto mode_row = cx::row({ .gap = span >= 390 ? 14. : 6., .align = cx::Align::Center }, rstd::move(modes));
+    auto difficulty = span >= 340 ? split(label("Difficulty"_str), rstd::move(mode_row))
+                                  : cx::column({ .gap = 6 }, { label("Difficulty"_str), rstd::move(mode_row) });
+    auto selection = panel_column(cx::elements({ head("Selection"_str), rstd::move(preview), split(rstd::move(effects), rstd::move(grid)), divider(), rstd::move(difficulty) }));
+    Vec<cx::Element> items;
+    items.push(panel_pair(width, rstd::move(adjustments), rstd::move(selection)));
+    items.push(rstd::move(input));
+    items.push(panel_pair(width, modifier_order_panel(span), modifier_context_panel(span)));
+    return page.scroll(cx::column({ .gap = panel_gap }, rstd::move(items)));
 }
 
 [[vui::compose]]
@@ -630,7 +632,7 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
     -> cx::Element {
     const auto open = cx::read(shown->value());
     if (!open)
-        return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
+        return cx::Stack {}.style(NodeStyleBuilder {}.hit_self(false).build());
     const auto area = cx::read(insets);
     const auto text = cx::snapshot(edit.value());
     const auto can_clear = !text.value().text.text()->is_empty();
@@ -648,20 +650,19 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
                      },
                      can_clear)
                      .modifier(cx::Modifier {}.width(88));
-    auto panel = cx::with_semantics(glass(LayoutKind::Column,
-                                          cx::elements({ label("Clear text?"_str, 20, foreground, true),
-                                                         cx::row({ .gap = 8 }, { rstd::move(cancel), rstd::move(clear) }) }),
-                                          { .blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap() },
-                                          { .gap = 14 })
-                                        .style(NodeStyleBuilder {}.radius(panel_radius).build())
-                                        .modifier(cx::Modifier {}.width(280).padding(18)),
-                                    { .role = SemanticsRole::Dialog, .label = String::make("Clear text?"_str) });
+    auto body = cx::column({ .modifier = cx::Modifier {}.width(380).padding(24), .gap = 16 }, { label("Clear text?"_str, 21, foreground, true), label(can_clear ? "This will remove the entered text."_str : "The text field is empty."_str, 14, muted), cx::row({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = 10, .arrangement = MainAxisArrangement::End }, { rstd::move(cancel), rstd::move(clear) }) });
+    auto panel = cx::with_semantics(glass(cx::elements({ rstd::move(body) }), GlassSurface::Floating, 16),
+                                    { .role = SemanticsRole::Dialog, .label = "Clear text?"_Str });
     cx::PopupOptions options;
     options.initial_focus = Some(rstd::move(cancel_ref));
-    options.backdrop = {0, 0, 0, .32f};
+    options.backdrop = { 0, 0, 0, .46f };
     options.content_insets = area;
     return cx::dialog(
-        rstd::move(panel), [shown](PopupCloseReason) { shown->set(false).unwrap(); }, rstd::move(options));
+        rstd::move(panel),
+        [shown](PopupCloseReason) {
+            shown->set(false).unwrap();
+        },
+        rstd::move(options));
 }
 
 } // namespace examples::gallery::detail

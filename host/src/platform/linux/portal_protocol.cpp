@@ -79,6 +79,8 @@ auto file_filters(slice<FileChooserFilter> filters) -> Result<Value, DesktopPort
     return Ok(dbusto::Codec<Vec<Filter>>::encode(rstd::move(encoded)));
 }
 
+} // namespace
+
 auto response(const dbusto::Message &message) -> Result<PropertyMap, DesktopPortalError> {
     if (!is_response(message))
         return Err(DesktopPortalError::Failed);
@@ -92,7 +94,6 @@ auto response(const dbusto::Message &message) -> Result<PropertyMap, DesktopPort
         return Err(DesktopPortalError::Failed);
     return Ok(rstd::move(payload->get<1>()));
 }
-} // namespace
 
 auto bus_error(const dbusto::Error &error) -> DesktopPortalError {
     if (error.is_Busy())
@@ -224,6 +225,8 @@ auto file_chooser_call(ref<str> parent, ref<str> token, const FileChooserOptions
         return Err(valid.unwrap_err());
     auto args = PropertyMap::make();
     add_option(args, "handle_token"_str, Value::Text(String::make(token)));
+    if (!options.modal)
+        add_option(args, "modal"_str, Value::Boolean(false));
     if (options.multiple)
         add_option(args, "multiple"_str, Value::Boolean(true));
     if (mode == FileChooserMode::Directory)

@@ -2,6 +2,7 @@ module vui.host;
 import :platform.wayland.window;
 import :platform.window_owner;
 import :platform.wayland.connection;
+import :platform.wayland.popup;
 import :platform.wayland.presentation;
 import :platform.wayland.resize_border;
 import :platform.wayland.toplevel_icon;
@@ -419,6 +420,61 @@ auto WaylandWindow::portal_parent() -> Result<Option<String>, DesktopPortalError
     return Ok(None<String>());
 }
 
+auto WaylandWindow::show_native_menu(Serial request, Point position, const NativeMenu &menu) -> DesktopResult {
+    if (!configured_ || !xdg_ || suspended_ || close_requested_)
+        return Err(DesktopPortalError::Unavailable);
+    if (popup_)
+        return Err(DesktopPortalError::Busy);
+    auto &devices = input();
+    auto grab = devices.popup_grab();
+    if (!devices.seat() || (!grab && !devices.keyboard_focused()))
+        return Err(DesktopPortalError::Unsupported);
+
+    // Window geometry excludes the client shadow.
+    const auto geometry = content_geometry();
+    auto anchor = [](Scalar value, Scalar extent) {
+        if (value <= 0 || extent <= 1)
+            return 0;
+        return rstd::int32_t(value >= extent ? extent - 1 : value);
+    };
+    const auto x = anchor(position.x, geometry ? geometry->bounds.width : width_);
+    const auto y = anchor(position.y, geometry ? geometry->bounds.height : height_);
+    const Index scale = rstd::min(Index(4), 1 + (scale_numerator_ - 1) / 120);
+    auto popup = Box<WaylandPopup>::make();
+    if (auto opened = popup->open(connection_, xdg_, devices.seat(), grab, x, y, scale, request, menu); !opened)
+        return opened;
+    devices.set_popup(&*popup);
+    popup_ = Some(rstd::move(popup));
+    return Ok(empty {});
+}
+
+auto WaylandWindow::cancel_native_menu(Serial request) -> bool {
+    if (!menu_request_pending(request) || (*popup_)->done())
+        return false;
+    (*popup_)->cancel();
+    return true;
+}
+
+void WaylandWindow::clear_popup() {
+    if (!popup_)
+        return;
+    input().set_popup(nullptr);
+    popup_ = None();
+}
+
+void WaylandWindow::take_menu_events(Vec<DesktopEvent> &out) {
+    if (!popup_)
+        return;
+    (*popup_)->present();
+    if ((*popup_)->done()) {
+        const bool grabbed = (*popup_)->grabbed();
+        out.push((*popup_)->take_result());
+        clear_popup();
+        if (grabbed)
+            input().check_popup_focus(display());
+    }
+}
+
 void WaylandWindow::clear_portal_parent() {
     if (portal_export_)
         ffi::destroy(rstd::exchange(portal_export_, nullptr));
@@ -729,7 +785,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, int runtime
     }
     input.pump_repeat();
     input.clipboard().drain();
-    redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
+    redraw = redraw || close_requested_ || input.has_input() || display_revision() != observed_display_revision;
     auto timeout = input.clipboard().wait(input.repeat_wait(milliseconds));
     ffi::pollfd descriptors[] { { ffi::wl_display_get_fd(native_display), ffi::POLLIN, 0 },
                                 { wake_fd, ffi::POLLIN, 0 },
@@ -742,7 +798,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, int runtime
         descriptors[0].events |= ffi::POLLOUT;
     }
     auto fds = mut_ref<ffi::pollfd[]>::from_raw_parts(descriptors, usize(3));
-    if (!poll_window(fds, timeout, redraw || dispatched_events)) {
+    if (!poll_window(fds, timeout, redraw || dispatched_events || has_menu_events())) {
         ffi::wl_display_cancel_read(native_display);
         return Err(gpu::Error { gpu::Stage::Surface });
     }
@@ -759,7 +815,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, int runtime
     input.update_content_geometry();
     input.clipboard().drain();
     redraw |= rstd::exchange(configure_redraw_, false);
-    redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
+    redraw = redraw || close_requested_ || input.has_input() || display_revision() != observed_display_revision;
     return Ok(empty {});
 }
 
@@ -883,6 +939,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
 }
 
 void WaylandWindow::deactivate() {
+    clear_popup();
     connection_.cancel_activation();
     clear_portal_parent();
     clear_frame_signal();
@@ -895,6 +952,7 @@ void WaylandWindow::deactivate() {
 }
 
 void WaylandWindow::close() {
+    clear_popup();
     connection_.cancel_activation();
     clear_portal_parent();
     connection_.input().close();
@@ -943,4 +1001,24 @@ void WaylandWindow::close() {
     scale_failed_ = false;
     minimum_width_ = minimum_height_ = 0;
 }
+auto WaylandWindow::prepare_wait_group(Vec<ffi::pollfd> &fds, Index &timeout) -> bool {
+    auto &input = connection_.input();
+    timeout = input.clipboard().wait(input.repeat_wait(timeout));
+    if (input.has_input() || has_menu_events() || close_requested_ || configure_redraw_)
+        return false;
+    auto native = display();
+    if (ffi::wl_display_prepare_read(native) != 0)
+        return false;
+    short events = ffi::POLLIN;
+    if (ffi::wl_display_flush(native) < 0) {
+        if (ffi::error_number() != ffi::EAGAIN) {
+            ffi::wl_display_cancel_read(native);
+            return false;
+        }
+        events |= ffi::POLLOUT;
+    }
+    fds.push({ ffi::wl_display_get_fd(native), events, 0 });
+    return true;
+}
+void WaylandWindow::cancel_wait_group() { ffi::wl_display_cancel_read(display()); }
 } // namespace vui::host::detail

@@ -32,6 +32,17 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     LOAD(XInternalConnectionNumbers);
     LOAD(XCreateSimpleWindow);
     LOAD(XCreateWindow);
+    LOAD(XDefaultVisual);
+    LOAD(XDefaultDepth);
+    LOAD(XDefaultGC);
+    LOAD(XDisplayWidth);
+    LOAD(XDisplayHeight);
+    LOAD(XMapRaised);
+    LOAD(XSetTransientForHint);
+    LOAD(XGrabKeyboard);
+    LOAD(XUngrabKeyboard);
+    LOAD(XCreateImage);
+    LOAD(XPutImage);
     LOAD(XCreateColormap);
     LOAD(XFreeColormap);
     LOAD(XGetVisualInfo);

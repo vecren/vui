@@ -116,6 +116,40 @@ the decoded values, never the borrowed `NativeProps`. One
 Use `scroll_availability_value()` for end buttons and `position_value()` for
 offsets. Keep item-based navigation on `LazyState`.
 
+## Desktop file selection
+
+Enable `js` on `vui-host` and import `vui.host.js` alongside `vui.js`.
+The host chooses which pages can import `vui/file-chooser` and which window
+owns their dialogs. Include `host/types/file-chooser.d.ts` in the page's
+TypeScript project. Keep `vui/file-chooser` external when packaging the page.
+
+```cpp
+auto page = vui::js::Page::load_with(path, { vui::host::file_chooser_module() }).unwrap();
+auto chooser = vui::host::local_file_chooser.provides(window.desktop());
+composition.set_content(vui::compose::provide({ chooser }, page.content())).unwrap();
+```
+
+```tsx
+import { Button } from "vui"
+import { FileChooser } from "vui/file-chooser"
+
+<FileChooser key={documentId} multiple onResult={(uris, error) => {
+    if (error === null) attachFiles(uris)
+}}>
+    {launch => <Button onClick={launch}>Attach files</Button>}
+</FileChooser>
+```
+
+Call `launch` from an event. It returns `false` while a request is pending
+or after unmount. A request can complete synchronously. Missing window
+context reports `"unavailable"`, and user cancellation reports `"cancelled"`.
+Results contain URIs. Changing the JSX key or unmounting detaches the
+receiver and asks the host to cancel. Close the composition before closing
+the page to run its cleanup handlers.
+
+Run `vui-js-run --file-chooser examples/js/files.tsx` to try the example.
+The runner leaves the module unavailable by default.
+
 ## Maintaining the built-in properties
 
 The public declarations in `core/types/index.d.ts` and its references define

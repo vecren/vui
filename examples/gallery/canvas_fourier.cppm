@@ -155,13 +155,13 @@ struct Plot {
     }
 };
 
-const auto paper = Color::from_srgba8(237, 242, 239).unwrap();
-const auto grid = Color::from_srgba8(212, 226, 223).unwrap();
-const auto guide = Color::from_srgba8(166, 190, 188).unwrap();
-const auto ink = Color::from_srgba8(24, 63, 70).unwrap();
-const auto circle = Color::from_srgba8(82, 127, 159, 126).unwrap();
-const auto vector_ink = Color::from_srgba8(64, 93, 128, 208).unwrap();
-const auto tip_ink = Color::from_srgba8(239, 120, 79).unwrap();
+const auto paper = field_surface;
+const auto grid = Color::from_srgba8(32, 36, 40).unwrap();
+const auto guide = Color::from_srgba8(66, 74, 84).unwrap();
+const auto ink = accent;
+const auto circle = foreground.modulate(white(.26f));
+const auto vector_ink = foreground.modulate(white(.78f));
+const auto tip_ink = foreground;
 
 void line(Canvas &canvas, Point a, Point b, Scalar width, Color color) {
     const auto length = distance(a, b);

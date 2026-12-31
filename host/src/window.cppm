@@ -3,6 +3,7 @@ import vvk;
 import vui.render;
 import :display;
 import :desktop;
+import :desktop_services;
 using namespace rstd::prelude;
 
 export namespace vui::host {
@@ -89,6 +90,7 @@ struct WindowEvents {
     Option<Serial> frame_opportunity;
     bool renderer_wake {};
     Vec<DesktopEvent> desktop;
+    bool application_wake {};
 };
 
 namespace detail {
@@ -103,18 +105,32 @@ struct WakeStats {
     bool pending {}, closed {};
 };
 
+class Window;
+struct WindowWait {
+    Window *window {};
+    UiSession *session {};
+};
+
 class Window final : public gpu::SurfaceHost {
     struct Impl;
     Box<Impl> impl_;
     Serial embed_parent_ {};
+    rstd::rc::Rc<detail::DesktopState> desktop_;
+    bool desktop_closed_ {};
+    friend class DesktopRuntime;
+    void close_desktop();
+    auto deliver_desktop(WindowEvents events) -> Result<WindowEvents, gpu::Error>;
     friend class Application;
+    friend class WindowGroup;
 #if defined(_WIN32)
     friend struct WindowDriver;
     auto wait(Index milliseconds, UiSession *session) -> Result<WindowEvents, gpu::Error>;
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
+    auto shortcut_parent() -> DesktopOutcome<String>;
     void set_gpu_icon(WindowIcon, const gpu::Renderer &);
 #endif
+    auto submit_desktop(Serial request, DesktopAction action) -> DesktopResult;
     auto make_waker(detail::WindowWake) const -> Option<FrameWaker>;
 #if defined(__linux__) && !defined(__ANDROID__)
     // Frames for an embedded window go to this output instead of a Vulkan surface.
@@ -123,6 +139,8 @@ class Window final : public gpu::SurfaceHost {
 
   public:
     Window();
+    // Wait for any member, then poll each window on the same UI thread.
+    static auto wait_any(slice<WindowWait> windows, Index timeout) -> Result<empty, gpu::Error>;
     ~Window();
     Window(const Window &) = delete;
     auto operator=(const Window &) -> Window & = delete;
@@ -172,6 +190,24 @@ class Window final : public gpu::SurfaceHost {
     auto request_clipboard(Serial id, ClipboardRead read = ClipboardRead::Text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
+    auto set_file_drop(bool enabled) -> Result<empty, DesktopPortalError>;
+    auto set_system_tray(TrayOptions options) -> Result<empty, DesktopPortalError>;
+    auto remove_system_tray() -> Result<empty, DesktopPortalError>;
+    auto show_native_menu(Serial request, Point position, const NativeMenu &menu) -> Result<empty, DesktopPortalError>;
+    auto register_global_shortcut(Serial id, GlobalShortcut shortcut) -> Result<empty, DesktopPortalError>;
+    auto unregister_global_shortcut(Serial id) -> Result<empty, DesktopPortalError>;
+    auto show_notification(Serial id, DesktopNotification notification) -> Result<empty, DesktopPortalError>;
+    auto desktop() -> Desktop;
+    auto desktop_capabilities() const -> DesktopCapabilities;
+    // Accepted requests emit Update events through Finished. IDs are shared with file and URI requests.
+    auto request_desktop(Serial request, DesktopAction action) -> DesktopResult;
+    auto remove_notification(Serial id) -> DesktopResult;
+#if defined(__linux__) && !defined(__ANDROID__)
+    auto request_portal(Serial request, PortalAction action) -> DesktopResult {
+        return request_desktop(request, rstd::move(action));
+    }
+    auto configure_global_shortcut(Serial id) -> DesktopResult;
+#endif
     auto watch_desktop_appearance() -> Result<empty, DesktopPortalError>;
     auto request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError>;
     auto request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError>;
@@ -214,6 +250,19 @@ class Window final : public gpu::SurfaceHost {
 } // namespace vui::host
 
 namespace vui::host::detail {
+inline auto validate_window_wait(slice<WindowWait> windows) -> bool {
+    if (windows.is_empty())
+        return false;
+    for (usize i; i < windows.len(); ++i) {
+        if (!windows[i].window)
+            return false;
+        for (usize j; j < i; ++j)
+            if (windows[i].window == windows[j].window)
+                return false;
+    }
+    return true;
+}
+
 inline auto valid_client_corner_radius(Scalar radius) -> bool { return radius >= 0 && radius <= 128; }
 
 inline auto valid_window_chrome_regions(slice<WindowChromeRegion> regions) -> bool {

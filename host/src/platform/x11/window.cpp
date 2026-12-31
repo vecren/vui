@@ -3,6 +3,8 @@ import :platform.linux.ffi;
 import :platform.input;
 import :platform.linux.poll;
 import :platform.linux.chrome;
+import :platform.x11.popup;
+import :desktop;
 import :platform.x11.window;
 import :platform.window_owner;
 import :platform.x11.connection;
@@ -183,7 +185,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
                 return self.chrome_motion(position, root, event.deviceid, event.buttons.mask_len > 0 && event.buttons.mask && (event.buttons.mask[0] & 2));
             return self.chrome_button(position, root, event.deviceid, event.evtype == ffi::XI_ButtonPress, rstd::uint32_t(event.time));
         });
-    clipboard_.open(api(), native, root);
+    clipboard_.open(api(), native, root, window_, clipboard_owner_);
     (void)clipboard_owner_.open(api().XDisplayString(native));
     if (!text_.open(api(), connection_.xkb_dispatch(), native, window_, event_mask))
         return fail(X11WindowError::Connection);
@@ -618,7 +620,7 @@ void X11Window::cancel_caption() {
     caption_.cancel();
 }
 
-auto X11Window::begin_move_resize(Point root, long direction, int device) -> bool {
+auto X11Window::ungrab_pointer(int device) -> bool {
     if (device > 0) {
         auto xi = connection_.xi_dispatch();
         if (!xi || xi->XIUngrabDevice(display(), device, ffi::CurrentTime) != ffi::Success)
@@ -626,7 +628,10 @@ auto X11Window::begin_move_resize(Point root, long direction, int device) -> boo
     } else {
         api().XUngrabPointer(display(), ffi::CurrentTime);
     }
-    return send_move_resize(root, direction);
+    return true;
+}
+auto X11Window::begin_move_resize(Point root, long direction, int device) -> bool {
+    return ungrab_pointer(device) && send_move_resize(root, direction);
 }
 
 auto X11Window::chrome_motion(Point position, Point root, int device, bool held) -> bool {
@@ -762,6 +767,8 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
     while (api().XPending(display) > 0) {
         ffi::XEvent event {};
         api().XNextEvent(display, &event);
+        if (popup_ && (*popup_)->window && popup_event(event))
+            continue;
         // XIM may forward the same key later, or consume it to confirm a candidate.
         if (text_.filter(event))
             continue;
@@ -790,6 +797,11 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             continue;
         if (parent_ && event.type == ffi::ButtonPress)
             focus_embedded(rstd::uint32_t(event.xbutton.time));
+        if (event.type == ffi::ClientMessage) {
+            auto insets = content_insets();
+            if (clipboard_.client_message(event, { insets.left, insets.top, Scalar(width()), Scalar(height()) }))
+                continue;
+        }
         if (event.type == ffi::ConfigureNotify && event.xconfigure.width > 0 && event.xconfigure.height > 0) {
             displays_.window_changed();
             auto width = rstd::uint32_t(event.xconfigure.width), height = rstd::uint32_t(event.xconfigure.height);
@@ -965,6 +977,18 @@ auto X11Window::synchronize() -> Result<empty, X11WindowError> {
     return dispatch();
 }
 
+void X11Window::prepare_wait_group(Vec<ffi::pollfd> &fds, Index &timeout) {
+    timeout = clipboard_owner_.wait(clipboard_.wait(timeout));
+    if (has_input() || pending() || close_requested_ || displays_.pending() || state_.pending() || clipboard_owner_.pending())
+        timeout = 0;
+    fds.push({ fd(), ffi::POLLIN, 0 });
+    fds.push({ clipboard_owner_.fd(), ffi::POLLIN, 0 });
+    fds.push({ state_.fd(), ffi::POLLIN, 0 });
+    fds.push({ displays_.fd(), ffi::POLLIN, 0 });
+    connection_.copy_internal(poll_connections_);
+    for (auto connection : poll_connections_)
+        fds.push({ connection.fd, ffi::POLLIN, 0 });
+}
 auto X11Window::wait_for_events(Index milliseconds, int wake_fd, int runtime_fd, Serial observed_display_revision, bool &redraw)
     -> Result<empty, gpu::Error> {
     dispatch_displays();
@@ -985,7 +1009,7 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, int runtime_fd,
         return Err(gpu::Error { gpu::Stage::Surface });
     expire_clipboard();
     auto timeout_ms = clipboard_owner_.wait(clipboard_.wait(milliseconds));
-    redraw = redraw || has_input();
+    redraw = redraw || has_input() || close_requested_;
 
     auto &fds = pollfds_;
     fds.clear();
@@ -1028,8 +1052,10 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, int runtime_fd,
     }
     if (clipboard_fd.is_some() && fds[*clipboard_fd].revents) {
         clipboard_owner_.dispatch();
-        if ((fds[*clipboard_fd].revents & ffi::error) || clipboard_owner_.failed())
+        if ((fds[*clipboard_fd].revents & ffi::error) || clipboard_owner_.failed()) {
+            clipboard_.set_file_drop(false);
             clipboard_owner_.close();
+        }
     }
     for (usize i {}; i < poll_connections_.len(); i += usize(1)) {
         auto entry = poll_connections_[i];
@@ -1072,6 +1098,8 @@ auto X11Window::create_surface(const vvk::Instance &instance, const WindowOwner<
 }
 
 void X11Window::deactivate() {
+    destroy_popup();
+    popup_ = None();
     (void)capture(false);
     (void)set_text_input(None());
     xi_.set_chrome_handler(nullptr);
@@ -1082,6 +1110,8 @@ void X11Window::deactivate() {
 }
 
 void X11Window::close() {
+    destroy_popup();
+    popup_ = None();
     if (window_)
         (void)capture(false);
     text_.close();

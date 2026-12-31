@@ -305,12 +305,10 @@ struct SvgPainter {
         const auto &picture = svg_picture(options.sample);
         if (!picture)
             return Err(UiError::PaintFailed);
-        const auto accent = options.alternate_ink ? Color::from_srgba8(123, 225, 203).unwrap()
-                                                  : Color::from_srgba8(170, 168, 255).unwrap();
         const auto width = rstd::min(size.width - 24, options.sample == SvgSample::Fill ? 300. : 520.);
         const auto height = rstd::min(size.height - 24, 300.);
         return svg::draw(ink, *picture, {(size.width - width) / 2, (size.height - height) / 2, width, height},
-                         {.current_color = accent});
+                         {.current_color = options.alternate_ink ? foreground : accent});
     }
 };
 }

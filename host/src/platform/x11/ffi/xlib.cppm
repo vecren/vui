@@ -319,6 +319,18 @@ class XlibDispatch {
     auto operator=(const XlibDispatch &) -> XlibDispatch & = delete;
     auto operator=(XlibDispatch &&) -> XlibDispatch & = default;
     static auto open() -> rstd::Option<XlibDispatch>;
+    static constexpr int expose = Expose;
+    decltype(&::XDefaultVisual) XDefaultVisual {};
+    decltype(&::XDefaultDepth) XDefaultDepth {};
+    decltype(&::XDefaultGC) XDefaultGC {};
+    decltype(&::XDisplayWidth) XDisplayWidth {};
+    decltype(&::XDisplayHeight) XDisplayHeight {};
+    decltype(&::XMapRaised) XMapRaised {};
+    decltype(&::XSetTransientForHint) XSetTransientForHint {};
+    decltype(&::XGrabKeyboard) XGrabKeyboard {};
+    decltype(&::XUngrabKeyboard) XUngrabKeyboard {};
+    decltype(&::XCreateImage) XCreateImage {};
+    decltype(&::XPutImage) XPutImage {};
     decltype(&::XCloseDisplay) XCloseDisplay {};
     decltype(&::XSetClassHint) XSetClassHint {};
     decltype(&::XSetWMNormalHints) XSetWMNormalHints {};
@@ -410,6 +422,35 @@ class XlibDispatch {
                                  XPoint *spot) const -> XIC;
     auto set_spot(XIC context, XPoint *spot) const -> bool;
     auto get_spot(XIC context, XPoint *spot) const -> bool;
+    auto create_popup(Display *display, Window owner, int x, int y, unsigned width, unsigned height) const -> Window {
+        XSetWindowAttributes attributes {};
+        attributes.override_redirect = 1;
+        attributes.save_under = 1;
+        attributes.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+        auto popup = XCreateWindow(display, XRootWindow(display, XDefaultScreen(display)), x, y, width, height, 0, CopyFromParent, InputOutput, nullptr, CWOverrideRedirect | CWSaveUnder | CWEventMask, &attributes);
+        if (!popup)
+            return 0;
+        auto property = XInternAtom(display, "_NET_WM_WINDOW_TYPE", 0);
+        auto type = XInternAtom(display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", 0);
+        XChangeProperty(display, popup, property, XA_ATOM, 32, PropModeReplace, reinterpret_cast<const unsigned char *>(&type), 1);
+        XSetTransientForHint(display, popup, owner);
+        XMapRaised(display, popup);
+        return popup;
+    }
+    auto paint_popup(Display *display, Window popup, unsigned width, unsigned height, const rstd::uint32_t *argb) const -> bool {
+        int screen = XDefaultScreen(display);
+        auto image = XCreateImage(display, XDefaultVisual(display, screen), XDefaultDepth(display, screen), ZPixmap, 0, nullptr, width, height, 32, int(width * 4));
+        if (!image)
+            return false;
+        bool supported = image->bits_per_pixel == 32 && image->red_mask == 0xff0000 && image->green_mask == 0xff00 && image->blue_mask == 0xff;
+        if (supported) {
+            image->data = reinterpret_cast<char *>(const_cast<rstd::uint32_t *>(argb));
+            XPutImage(display, popup, XDefaultGC(display, screen), image, 0, 0, 0, 0, width, height);
+            image->data = nullptr;
+        }
+        image->f.destroy_image(image);
+        return supported;
+    }
     auto filter_events(XIC ic, unsigned long *mask) const -> char *;
 };
 

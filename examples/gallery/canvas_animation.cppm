@@ -45,9 +45,6 @@ auto damping_slider(Scalar initial, OnChange changed) -> cx::Element {
 namespace {
 const auto animation_stage = Color::from_srgba8(24, 32, 39).unwrap();
 const auto animation_panel = Color::from_srgba8(17, 24, 32).unwrap();
-const auto animation_cyan = Color::from_srgba8(107, 222, 226).unwrap();
-const auto animation_gold = Color::from_srgba8(255, 195, 103).unwrap();
-const auto animation_violet = Color::from_srgba8(185, 153, 251).unwrap();
 constexpr Scalar track_masses[]{.55, 1, 1.8};
 constexpr Index track_count = 3, primary_track = 1;
 
@@ -60,11 +57,11 @@ void draw_wave(Canvas &canvas, Rect bounds, Scalar phase) {
             const auto offset = rstd::f64(canvas_turn * (1.12 * t - phase) + i * .93).sin().to_primitive();
             return {bounds.x + bounds.width * (.10 + .80 * t), center.y + amplitude * offset};
         };
-        const auto color = animation_cyan.modulate(white(.27f + .34f * i));
+        const auto color = accent.modulate(white(.27f + .34f * i));
         stroke_curve(canvas, 32, .9 + .4 * i, color, point);
         if (i == 2)
             for (Index dot{}; dot <= 6; ++dot)
-                canvas.fill(Shape::circle(point(Scalar(dot) / 6), rstd::min(Scalar(2.8), amplitude / 4)), animation_cyan);
+                canvas.fill(Shape::circle(point(Scalar(dot) / 6), rstd::min(Scalar(2.8), amplitude / 4)), accent);
     }
 }
 
@@ -80,8 +77,8 @@ void draw_morph(Canvas &canvas, Rect bounds, Scalar phase) {
         const auto extent = sum.powf(rstd::f64(-1 / power)).to_primitive();
         return {center.x + x * extent * radius, center.y + y * extent * radius * aspect};
     };
-    stroke_curve(canvas, 64, 2, animation_violet, outline);
-    stroke_curve(canvas, 64, 1.25, animation_violet.modulate(white(.34f)), [&](Scalar t) -> Point {
+    stroke_curve(canvas, 64, 2, pressed_accent, outline);
+    stroke_curve(canvas, 64, 1.25, pressed_accent.modulate(white(.34f)), [&](Scalar t) -> Point {
         const auto point = outline(t);
         return {center.x + (point.x - center.x) * .74, center.y + (point.y - center.y) * .74};
     });
@@ -106,7 +103,7 @@ void draw_stagger(Canvas &canvas, Rect bounds, Scalar phase) {
             canvas.border(Shape::rounded_rect({x - side / 2, y - side / 2, side, side}, 4), 1, white(.11f));
             if (progress > 0)
                 canvas.rect({x - tile / 2, y - tile / 2 + side * .21 * (1 - progress), tile, tile},
-                            animation_gold.modulate(white(float(progress))), 4);
+                            foreground.modulate(white(float(progress))), 4);
         }
     }
 }
@@ -186,7 +183,7 @@ struct AnimationPainter {
 
             const auto track = size.width * .64;
             const auto left = (size.width - track) / 2;
-            const Color marks[]{animation_gold, animation_cyan, animation_violet};
+            const Color marks[]{foreground, accent, pressed_accent};
             const auto knob = rstd::min(Scalar(8), size.height * .03);
             for (Index stop{}; stop < 3; ++stop) {
                 const auto x = left + stop * track / 2;

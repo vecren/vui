@@ -219,6 +219,13 @@ auto detail::BoundCallback::render(compose::CompositionContext &scope, rstd::ini
     auto result = vm.call(function.get(), args);
     return vm.render(result.get(), scope);
 }
+auto detail::BoundCallback::event(compose::Action<bool()> action) -> vecjs::Root {
+    return detail::host(*owner.get(), "action"_str, 0, [weak = signal, action = rstd::move(action)](Engine &, slice<Value>) {
+        cx::require(!cx::compiler::current(), "cannot run an action while composing"_str);
+        auto live = weak.upgrade();
+        return Value::boolean(live && !live->get()->closed && action());
+    });
+}
 auto NativeProps::has(ref<str> name) const -> bool { return !props_.get(name).is_undefined(); }
 auto NativeProps::string(ref<str> name) const -> String {
     return detail::require_native(vecjs::host::decode_native<String>(props_.get(name)));
