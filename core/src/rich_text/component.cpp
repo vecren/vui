@@ -569,7 +569,7 @@ struct TextAdapter {
             return { normal || style.autospace.alpha, normal || style.autospace.numeric, style.autospace_size };
         };
         const auto base_spacing = autospace(request.style);
-        bool shifted {};
+        bool needs_strut = !request.images.is_empty();
         MemoryVector<MemoryVector<vectext::FontFeature>> features { allocator.clone() };
         MemoryVector<MemoryVector<vectext::FontVariation>> variations { allocator.clone() };
         const auto settings = [&]<class T>(MemoryVector<MemoryVector<T>> &storage, auto input) -> slice<T> {
@@ -618,7 +618,8 @@ struct TextAdapter {
             const bool different_axes = style.font_variations != request.style.font_variations;
             const bool different_language = !style.language->is_empty() && style.language != request.language;
             const auto spacing = autospace(style);
-            shifted |= style.baseline_shift != 0;
+            const bool separate_metrics = style.baseline_shift || style.font_size != request.style.font_size;
+            needs_strut |= separate_metrics;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             const auto spaces = request.editable ? whitespace : text_whitespace(style.white_space);
             if (!request.editable && (span.soft_break_after || veccss::wraps_lines(style.white_space) || (span.wrap_before && *span.wrap_before)))
@@ -646,7 +647,7 @@ struct TextAdapter {
                              .language = different_language ? Some(ref<str>(style.language)) : None<ref<str>>(),
                              .autospace = Some(vectext::TextAutospace(spacing)),
                              .baseline_shift = style.baseline_shift,
-                             .shifted_line_height = style.baseline_shift ? style.line_height : 0 });
+                             .shifted_line_height = separate_metrics ? style.line_height : 0 });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -711,9 +712,9 @@ struct TextAdapter {
             .character_spacing = request.style.letter_spacing,
             .spacing = { .policy = vectext::TextSpacingPolicy::Web },
             .line_metrics = request.primary_font_metrics ? vectext::TextLineMetrics::RoundedPrimaryFont : vectext::TextLineMetrics::RoundedFonts,
-            .line_advance = request.line_height <= 0                ? vectext::TextLineAdvance::LineBox
-                            : request.images.is_empty() && !shifted ? vectext::TextLineAdvance::ExactHeight
-                                                                    : vectext::TextLineAdvance::Strut,
+            .line_advance = request.line_height <= 0 ? vectext::TextLineAdvance::LineBox
+                            : needs_strut            ? vectext::TextLineAdvance::Strut
+                                                     : vectext::TextLineAdvance::ExactHeight,
             .variations = settings(variations, request.style.font_variations),
             .variation_mode = vectext::FontVariationMode::MatchAxes,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
@@ -721,7 +722,7 @@ struct TextAdapter {
             .fallback_families = request.style.font_fallbacks,
             .overflow_alignment = Some(text_alignment(request, true)),
             .line_bands = line_bands.as_slice(),
-            .first_line_indent = request.intrinsic ? 0. : request.text_indent,
+            .first_line_indent = request.text_indent,
             .indent_right = request.direction == veccss::Direction::Rtl,
             .trailing_empty_line = request.trailing_empty_line || request.editable,
             .spacing_trim = spacing_trim(request.style.spacing_trim),
@@ -756,6 +757,15 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        if (request.intrinsic && request.text_indent && !vertical) {
+            // A line's advance excludes the offset of its first glyph.
+            result.size.width = 0;
+            auto indent = request.text_indent;
+            for (const auto &line : layout.lines()) {
+                result.size.width = rstd::cmp::max(result.size.width, line.logical.width + indent);
+                indent = 0;
+            }
+        }
         if (request.intrinsic)
             result.ink = Some(css_rect(layout.ink_bounds()));
         result.bind_geometry<Paragraph>();
