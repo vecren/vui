@@ -722,7 +722,7 @@ struct TextAdapter {
             .fallback_families = request.style.font_fallbacks,
             .overflow_alignment = Some(text_alignment(request, true)),
             .line_bands = line_bands.as_slice(),
-            .first_line_indent = request.text_indent,
+            .first_line_indent = minimum ? 0. : request.text_indent,
             .indent_right = request.direction == veccss::Direction::Rtl,
             .trailing_empty_line = request.trailing_empty_line || request.editable,
             .spacing_trim = spacing_trim(request.style.spacing_trim),
@@ -776,6 +776,7 @@ struct TextAdapter {
         result.missing_zero = widths.missing_zero;
         result.x_height = layout.primary_x_height();
         if (!layout.lines().is_empty()) {
+            result.first_line_end = Some(Index(layout.lines()[usize()].byte_end));
             const auto &line = layout.lines()[layout.lines().len() - usize(1)];
             result.last_baseline = Some(veccss::Scalar(line.baseline));
             result.last_line = Some(veccss::Rect { line.logical.x, line.logical.y, line.logical.width, line.logical.height });
